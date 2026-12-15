@@ -36,7 +36,19 @@ if (IsCreateFile2Present())
 }
 ```
 
-An optional call uses a generated typed stub rather than a PE `/DELAYLOAD` descriptor. `Is<Name>Present()` and the call share the same lookup, so eager and optional functions can come from the same DLL. The resolver searches System32; Windows can reuse an already-loaded module with the same name. Successful lookups retain a module reference, failed lookups can be retried, and probes preserve the thread's last error. An unguarded call to an unavailable API fails fast. Resolve optional imports outside `DllMain` and other loader-lock paths.
+An optional call uses a generated typed stub rather than a PE `/DELAYLOAD` descriptor. `Is<Name>Present()` and the call share the same lookup, so eager and optional functions can come from the same DLL. The resolver searches System32; Windows can reuse an already-loaded module with the same name. Successful lookups retain a module reference, failed lookups can be retried, and probes preserve the thread's last error. Resolve optional imports outside `DllMain` and other loader-lock paths.
+
+A delay entry with only a name fails fast if called without the export. To return an error instead, add the API's failure convention after its name, for example `Windows.Win32.Storage.FileSystem.CreateFile2 win32-invalid-handle`.
+
+| Convention | Return value | Thread last error |
+|---|---|---|
+| `hresult` | `E_NOTIMPL` | Preserved |
+| `win32-error` | `ERROR_CALL_NOT_IMPLEMENTED` | Preserved |
+| `win32-bool` | `FALSE` | `ERROR_CALL_NOT_IMPLEMENTED` |
+| `win32-null` | `nullptr` | `ERROR_CALL_NOT_IMPLEMENTED` |
+| `win32-invalid-handle` | `INVALID_HANDLE_VALUE` | `ERROR_CALL_NOT_IMPLEMENTED` |
+
+After the convention, list the space-separated, one-based indices of any outputs to clear. Each index must designate an output-only pointer to a single scalar, enum, or pointer result. The configuration declares that single-value contract. The generator rejects const and in/out parameters, buffer annotations, and single pointers to byte, character, void, or opaque types. On fallback, null pointers are skipped and unlisted parameters are unchanged. `Is<Name>Present()` still reports whether the real export resolved.
 
 The selected projection supports Windows x64, named exports, scalar and enum ABI types, simple native typedefs, and pointers to opaque structs. It rejects unsupported or ambiguous signatures and ordinal imports. The legacy namespace headers remain a separate projection.
 
@@ -52,7 +64,7 @@ $vcTools = Split-Path (Get-Command cl.exe).Source
 
 Set `$cppwin32` to the built executable and run the script in an x64 Developer PowerShell with `nuget.exe` on `PATH`. The script restores the two pinned packages in `test\ImportDemo\packages.config`. `Microsoft.Windows.SDK.Win32Metadata` supplies `Windows.Win32.winmd`; `Microsoft.Windows.SDK.BuildTools` supplies `rc.exe`. The compiler, linker and librarian come from the C++ toolchain. Pass `-LlvmTools <path-to-LLVM-bin>` to compile with clang-cl and link with lld-link. The demo has an explicit entry point and uses the generated header, resource and archives without Windows SDK headers, prebuilt SDK import libraries or a CRT.
 
-Run with `-VerifyFailurePaths` in PowerShell 7 to build the fixture. The fixture checks aliases, last-error preservation, and unavailable exports and DLLs, including a DLL with the requested name alongside the executable.
+Run with `-VerifyFailurePaths` in PowerShell 7 to build the fixture. The fixture checks aliases, last-error preservation, and fallbacks for unavailable exports and DLLs, including a DLL with the requested name alongside the executable.
 
 ## Contributing
 

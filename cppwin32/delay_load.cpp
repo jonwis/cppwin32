@@ -50,6 +50,11 @@ namespace win32_imports
         return address;
     }
 
+    void set_not_implemented_error() noexcept
+    {
+        SetLastError(call_not_implemented);
+    }
+
     [[noreturn]] void unavailable() noexcept
     {
         constexpr unsigned int fast_fail_fatal_app_exit = 7;

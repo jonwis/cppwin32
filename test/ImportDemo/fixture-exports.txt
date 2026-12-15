@@ -2,6 +2,10 @@ Fixture.ExitProcess
 Fixture.GetLastError
 Fixture.MissingExport
 Fixture.MissingModule
+Fixture.MissingHResult
+Fixture.MissingBool
+Fixture.MissingPointer
+Fixture.MissingHandle
 Fixture.ProcessId
 Fixture.Scale
 Fixture.SetLastError

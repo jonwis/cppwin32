@@ -80,7 +80,7 @@ if ($VerifyFailurePaths) {
     New-Item -ItemType Directory -Path $fixture | Out-Null
     $fixtureMetadata = Join-Path $fixture 'fixture.dll'
     $fixtureImports = Join-Path $fixture 'imports'
-    Add-Type -Path "$PSScriptRoot\fixture.cs" -OutputAssembly $fixtureMetadata
+    Add-Type -Path "$PSScriptRoot\fixture.cs" -OutputAssembly $fixtureMetadata -CompilerOptions '/unsafe'
     & $generatorScript -Generator $Generator -Metadata $fixtureMetadata -Exports "$PSScriptRoot\fixture-exports.txt" `
         -Delay "$PSScriptRoot\fixture-delay.txt" -Output $fixtureImports -Compiler $compiler -Librarian $librarian
 
@@ -97,5 +97,14 @@ if ($VerifyFailurePaths) {
     Invoke-Tool $linker (@('/nologo', '/machine:x64', '/nodefaultlib', '/entry:fixture_entry',
         '/subsystem:console', '/opt:ref', "/out:$fixtureExe", $fixtureObj) + $fixtureLibraries)
     Invoke-Tool $fixtureExe @()
-    Write-Output 'Verified export aliases, last-error preservation, and missing DLL and export probes.'
+    $invalidDelay = Join-Path $fixture 'invalid-delay.txt'
+    $invalidImports = Join-Path $fixture 'invalid-imports'
+    $delayEntries = Get-Content -LiteralPath "$PSScriptRoot\fixture-delay.txt"
+    Set-Content -LiteralPath $invalidDelay -Value ($delayEntries -replace '^Fixture\.MissingHResult .+$', 'Fixture.MissingHResult hresult 2')
+    $failure = & $Generator -input $fixtureMetadata -output $invalidImports `
+        -imports "$PSScriptRoot\fixture-exports.txt" -delay $invalidDelay 2>&1
+    if ($LASTEXITCODE -eq 0 -or ($failure -join "`n") -notmatch 'Fallback cannot safely clear parameter 2') {
+        throw "Expected an in/out parameter to be rejected: $failure"
+    }
+    Write-Output 'Verified export aliases, last-error preservation, missing DLL and export fallbacks, and in/out rejection.'
 }

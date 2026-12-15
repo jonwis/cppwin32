@@ -1,3 +1,7 @@
 Fixture.MissingExport
-Fixture.MissingModule
+Fixture.MissingModule win32-error 1
+Fixture.MissingHResult hresult 1 4
+Fixture.MissingBool win32-bool 1
+Fixture.MissingPointer win32-null
+Fixture.MissingHandle win32-invalid-handle
 Fixture.Scale

@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Fixture
 {
-    public static class Apis
+    public static unsafe class Apis
     {
         [DllImport("kernel32.dll", EntryPoint = "GetCurrentProcessId", ExactSpelling = true)]
         public static extern uint ProcessId();
@@ -14,7 +14,20 @@ namespace Fixture
         public static extern uint MissingExport();
 
         [DllImport("cppwin32-delay-fixture-e52f0a.dll", EntryPoint = "Probe", ExactSpelling = true)]
-        public static extern uint MissingModule();
+        public static extern uint MissingModule([Out] uint* value);
+
+        [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
+        public static extern int MissingHResult([Out] uint* value, [In, Out] uint* state, [Out] uint* untouched,
+            [Out] uint** address);
+
+        [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
+        public static extern int MissingBool([Out] int* value);
+
+        [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
+        public static extern void* MissingPointer();
+
+        [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
+        public static extern void* MissingHandle();
 
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern int FreeLibrary(nint module);

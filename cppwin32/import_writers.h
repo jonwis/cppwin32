@@ -1,5 +1,7 @@
 #pragma once
 
+#include <charconv>
+
 namespace cppwin32
 {
     inline constexpr std::string_view import_metadata_namespace = "Windows.Win32.Foundation.Metadata";
@@ -28,9 +30,37 @@ namespace cppwin32
         return import_identifier(name);
     }
 
-    static auto read_import_list(std::filesystem::path const& path)
+    enum class import_fallback
     {
-        std::set<std::string> entries;
+        fail_fast,
+        hresult,
+        win32_error,
+        win32_bool,
+        win32_null,
+        win32_invalid_handle,
+    };
+
+    static import_fallback parse_import_fallback(std::string_view value)
+    {
+        if (value == "hresult") return import_fallback::hresult;
+        if (value == "win32-error") return import_fallback::win32_error;
+        if (value == "win32-bool") return import_fallback::win32_bool;
+        if (value == "win32-null") return import_fallback::win32_null;
+        if (value == "win32-invalid-handle") return import_fallback::win32_invalid_handle;
+        throw_invalid("Unknown delay fallback policy: ", value);
+    }
+
+    struct delay_policy
+    {
+        import_fallback fallback{ import_fallback::fail_fast };
+        std::set<unsigned> outputs;
+    };
+
+    using import_list = std::map<std::string, delay_policy>;
+
+    static import_list read_import_list(std::filesystem::path const& path, bool allow_fallback = false)
+    {
+        import_list entries;
         std::ifstream input{ path };
         if (!input)
         {
@@ -43,14 +73,42 @@ namespace cppwin32
             {
                 continue;
             }
-            line = line.substr(start, line.find_last_not_of(" \t\r") - start + 1);
-            if (line.find('.') == line.npos || !import_namespace(line))
+            auto const entry = std::string_view{ line }.substr(start, line.find_last_not_of(" \t\r") - start + 1);
+            auto const separator = entry.find_first_of(" \t");
+            auto const name = entry.substr(0, separator);
+            if (name.find('.') == name.npos || !import_namespace(name) ||
+                (!allow_fallback && separator != entry.npos))
             {
-                throw_invalid("Expected a qualified metadata export in ", path.string(), ": ", line);
+                throw_invalid("Expected a qualified metadata export in ", path.string(), ": ", entry);
             }
-            if (!entries.insert(line).second)
+            delay_policy policy;
+            if (separator != entry.npos)
             {
-                throw_invalid("Duplicate export in ", path.string(), ": ", line);
+                auto tail = entry.substr(separator);
+                auto next = [&]
+                {
+                    tail.remove_prefix(tail.find_first_not_of(" \t"));
+                    auto const token = tail.substr(0, tail.find_first_of(" \t"));
+                    tail.remove_prefix(token.size());
+                    return token;
+                };
+                policy.fallback = parse_import_fallback(next());
+                while (!tail.empty())
+                {
+                    auto const token = next();
+                    unsigned index{};
+                    auto const end = token.data() + token.size();
+                    auto const parsed = std::from_chars(token.data(), end, index);
+                    if (parsed.ec != std::errc{} || parsed.ptr != end || index == 0 ||
+                        !policy.outputs.insert(index).second)
+                    {
+                        throw_invalid("Invalid or duplicate fallback output index for ", name, ": ", token);
+                    }
+                }
+            }
+            if (!entries.emplace(name, std::move(policy)).second)
+            {
+                throw_invalid("Duplicate export in ", path.string(), ": ", name);
             }
         }
         if (!input.eof())
@@ -191,8 +249,9 @@ namespace cppwin32
         std::string result{ "void" };
         std::string params;
         std::string args;
+        std::string fallback_body;
 
-        import_signature(import_types& types, MethodDef const& method)
+        import_signature(import_types& types, MethodDef const& method, delay_policy const& policy)
         {
             auto const sig = method.Signature();
             auto const parameters = method.ParamList();
@@ -208,8 +267,24 @@ namespace cppwin32
                 {
                     throw_invalid("Import signature requires marshalling");
                 }
-                return types.render(value.Type(), row != parameters.second &&
-                    get_attribute(row, import_metadata_namespace, "ConstAttribute"));
+                auto const read_only = row != parameters.second &&
+                    get_attribute(row, import_metadata_namespace, "ConstAttribute");
+                auto type = types.render(value.Type(), read_only);
+                if (policy.outputs.count(sequence))
+                {
+                    if (row == parameters.second || !row.Flags().Out() || row.Flags().In() ||
+                        read_only || type.back() != '*' ||
+                        get_attribute(row, import_metadata_namespace, "NativeArrayInfoAttribute") ||
+                        get_attribute(row, import_metadata_namespace, "MemorySizeAttribute") ||
+                        (type[type.size() - 2] != '*' && (type == "void*" || type == "wchar_t*" ||
+                            type == "signed char*" || type == "unsigned char*" || type.front() == ':')))
+                    {
+                        throw_invalid("Fallback cannot safely clear parameter ", std::to_string(sequence));
+                    }
+                    auto const arg = "arg" + std::to_string(sequence);
+                    fallback_body += "        if (" + arg + ") { *" + arg + " = {}; }\n";
+                }
+                return type;
             };
             if (sig.CallConvention() != CallingConvention::Default)
             {
@@ -231,6 +306,54 @@ namespace cppwin32
                 params += render(param, index) + " " + name;
                 args += name;
             }
+
+            if (!policy.outputs.empty() && *policy.outputs.rbegin() > index)
+            {
+                throw_invalid("Fallback output index exceeds parameter count: ", std::to_string(*policy.outputs.rbegin()));
+            }
+            switch (policy.fallback)
+            {
+            case import_fallback::fail_fast:
+                fallback_body = "        win32_imports::unavailable();\n";
+                return;
+            case import_fallback::hresult:
+                if (result == "int")
+                {
+                    fallback_body += "        return win32_imports::not_implemented_hresult;\n";
+                    return;
+                }
+                break;
+            case import_fallback::win32_error:
+                if (result == "unsigned int")
+                {
+                    fallback_body += "        return win32_imports::call_not_implemented;\n";
+                    return;
+                }
+                break;
+            case import_fallback::win32_bool:
+                if (result == "int" || result == "unsigned char")
+                {
+                    fallback_body += "        win32_imports::set_not_implemented_error();\n        return 0;\n";
+                    return;
+                }
+                break;
+            case import_fallback::win32_null:
+                if (result.back() == '*')
+                {
+                    fallback_body += "        win32_imports::set_not_implemented_error();\n        return nullptr;\n";
+                    return;
+                }
+                break;
+            case import_fallback::win32_invalid_handle:
+                if (result == "void*")
+                {
+                    fallback_body += "        win32_imports::set_not_implemented_error();\n"
+                        "        return reinterpret_cast<void*>(~0ull);\n";
+                    return;
+                }
+                break;
+            }
+            throw_invalid("Fallback policy does not match the ABI return type: ", result);
         }
     };
 
@@ -247,12 +370,12 @@ namespace cppwin32
         std::filesystem::path const& delay, std::filesystem::path const& output)
     {
         auto const names = read_import_list(exports);
-        auto const optional = delay.empty() ? std::set<std::string>{} : read_import_list(delay);
+        auto const optional = delay.empty() ? import_list{} : read_import_list(delay, true);
         if (names.empty())
         {
             throw_invalid("Export list is empty");
         }
-        for (auto const& name : optional)
+        for (auto const& [name, fallback] : optional)
         {
             if (!names.count(name))
             {
@@ -329,7 +452,8 @@ namespace cppwin32
         {
             throw_invalid("Metadata unit does not contain all kernel32 delay-load runtime imports");
         }
-        for (auto const& name : names)
+        delay_policy const no_fallback;
+        for (auto const& [name, unused] : names)
         {
             auto const found = selected.find(name);
             if (found == selected.end())
@@ -339,7 +463,8 @@ namespace cppwin32
             auto const& [method, dll, entry] = found->second;
             auto const ns = method.Parent().TypeNamespace();
             auto const method_name = method.Name();
-            auto const lazy = optional.count(name) != 0;
+            auto const option = optional.find(name);
+            auto const lazy = option != optional.end();
             if (!public_names.emplace(ns, method_name).second ||
                 (lazy && !public_names.emplace(ns, "Is" + std::string{ method_name } + "Present").second))
             {
@@ -349,7 +474,7 @@ namespace cppwin32
             {
                 try
                 {
-                    return import_signature{ types, method };
+                    return import_signature{ types, method, lazy ? option->second : no_fallback };
                 }
                 catch (std::invalid_argument const& e)
                 {
@@ -377,12 +502,11 @@ namespace cppwin32
         {
             return reinterpret_cast<decltype(&%)>(address)(%);
         }
-        win32_imports::unavailable();
-    }
+%    }
 }
 
 )", ns, method_name, method_name, method_name, dll, entry, method_name, method_name,
-                    sig.result, method_name, sig.params, method_name, method_name, sig.args);
+                    sig.result, method_name, sig.params, method_name, method_name, sig.args, sig.fallback_body);
                 header.write("namespace win32::@\n{\n    bool Is%Present() noexcept;\n    % %(%) noexcept;\n}\n\n",
                     ns, method_name, sig.result, method_name, sig.params);
             }
@@ -407,7 +531,7 @@ namespace win32::@
 )", sig.result, entry, sig.params, ns, sig.result, method_name, sig.params, entry, sig.args);
             }
         }
-        for (auto const& name : optional)
+        for (auto const& [name, fallback] : optional)
         {
             auto const& item = selected.at(name);
             if (auto const dll = dlls.find(item.dll); dll != dlls.end() && dll->second.count(item.entry))
