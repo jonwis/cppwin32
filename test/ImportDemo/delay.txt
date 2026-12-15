@@ -1,0 +1,2 @@
+Windows.Win32.Storage.FileSystem.CreateFile2
+Windows.Win32.UI.HiDpi.GetDpiForSystem

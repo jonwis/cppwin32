@@ -155,6 +155,7 @@
     <ClInclude Include="code_writers.h" />
     <ClInclude Include="file_writers.h" />
     <ClInclude Include="helpers.h" />
+    <ClInclude Include="import_writers.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="settings.h" />
     <ClInclude Include="type_dependency_graph.h" />

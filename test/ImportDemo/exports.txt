@@ -1,0 +1,6 @@
+Windows.Win32.Foundation.CloseHandle
+Windows.Win32.Foundation.GetLastError
+Windows.Win32.Foundation.SetLastError
+Windows.Win32.Storage.FileSystem.CreateFile2
+Windows.Win32.System.Threading.ExitProcess
+Windows.Win32.UI.HiDpi.GetDpiForSystem

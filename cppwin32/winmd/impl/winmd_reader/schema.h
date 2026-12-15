@@ -417,12 +417,34 @@ namespace winmd::reader
     {
         using row_base::row_base;
 
+        auto Name() const
+        {
+            return get_string(0);
+        }
+
         auto CustomAttribute() const;
     };
 
     struct ImplMap : row_base<ImplMap>
     {
         using row_base::row_base;
+
+        auto MappingFlags() const
+        {
+            return get_value<uint16_t>(0);
+        }
+
+        auto MemberForwarded() const
+        {
+            return get_coded_index<reader::MemberForwarded>(1);
+        }
+
+        auto ImportName() const
+        {
+            return get_string(2);
+        }
+
+        auto ImportScope() const;
     };
 
     struct FieldRVA : row_base<FieldRVA>

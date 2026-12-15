@@ -7,6 +7,7 @@
 #include "type_writers.h"
 #include "code_writers.h"
 #include "file_writers.h"
+#include "import_writers.h"
 #include <unordered_set>
 
 using namespace std::filesystem;
@@ -33,6 +34,8 @@ namespace cppwin32
         { "filter" }, // One or more prefixes to include in input (same as -include)
         { "license", 0, 0 }, // Generate license comment
         { "brackets", 0, 0 }, // Use angle brackets for #includes (defaults to quotes)
+        { "imports", 0, 1, "<file>", "Project named x64 imports from one metadata file" },
+        { "delay", 0, 1, "<file>", "Lazily resolve a subset of the named imports" },
     };
 
 
@@ -167,6 +170,23 @@ Where <spec> is one or more of:
                 throw usage_exception{};
             }
 
+            if (args.exists("imports"))
+            {
+                if (args.value("imports").empty() || args.value("output").empty() ||
+                    args.values("input").size() != 1 || !is_regular_file(args.value("input")) ||
+                    args.exists("reference") || (args.exists("delay") && args.value("delay").empty()))
+                {
+                    throw_invalid("-imports requires one -input metadata file, an export list, and -output; -delay takes a file");
+                }
+                cache c{ args.value("input") };
+                generate_imports(c, args.value("imports"), args.value("delay"), args.value("output"));
+                return 0;
+            }
+            if (args.exists("delay"))
+            {
+                throw_invalid("-delay requires -imports");
+            }
+
             process_args(args);
             cache c{ get_files_to_cache() };
             task_group group;
@@ -205,7 +225,7 @@ Where <spec> is one or more of:
 
 int main(int const argc, char* argv[])
 {
-    cppwin32::run(argc, argv);
+    return cppwin32::run(argc, argv);
 
     //// Hack prototype command line args for now
     //o.input = argv[1];

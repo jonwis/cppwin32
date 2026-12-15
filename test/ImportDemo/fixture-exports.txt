@@ -1,0 +1,7 @@
+Fixture.ExitProcess
+Fixture.GetLastError
+Fixture.MissingExport
+Fixture.MissingModule
+Fixture.ProcessId
+Fixture.Scale
+Fixture.SetLastError

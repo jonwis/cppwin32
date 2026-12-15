@@ -423,6 +423,11 @@ namespace winmd::reader
         return equal_range(get_database().get_table<reader::CustomAttribute>(), coded_index<HasCustomAttribute>());
     }
 
+    inline auto ImplMap::ImportScope() const
+    {
+        return get_target_row<ModuleRef>(3);
+    }
+
     inline auto TypeSpec::CustomAttribute() const
     {
         return equal_range(get_database().get_table<reader::CustomAttribute>(), coded_index<HasCustomAttribute>());

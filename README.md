@@ -13,6 +13,47 @@ This projection is similar to [C++/WinRT](https://github.com/microsoft/cppwinrt/
 
 This project is still in the early stages and will continue to grow and evolve. Watch for a Nuget package soon.
 
+## Generate x64 import libraries
+
+The selected-import projection emits `win32\imports.h` and COFF libraries from one `.winmd` and a list of qualified API names. Each line in the export list names a public P/Invoke, for example `Windows.Win32.Storage.FileSystem.CreateFile2`. Blank lines and lines beginning with `#` are ignored. The DLL and exact export spelling come from the metadata.
+
+Run `cppwin32\New-ImportLibraries.ps1` with `-Generator`, `-Metadata`, `-Exports`, and a fresh `-Output` directory. The script runs cppwin32 and uses the x64 MSVC librarian (`lib.exe` by default). Pass `-Delay` with a second file listing the selected APIs to resolve on first use. Link the generated `.lib` files and add the output directory to your include path.
+
+```cpp
+#include "win32/imports.h"
+
+using namespace win32::Windows::Win32::Storage::FileSystem;
+using win32::Windows::Win32::Foundation::CloseHandle;
+
+if (IsCreateFile2Present())
+{
+    wchar_t path[] = L"NUL";
+    auto file = CreateFile2(path, 0x80000000u, 3u, 3u, nullptr);
+    if (file != reinterpret_cast<void*>(~0ull))
+    {
+        CloseHandle(file);
+    }
+}
+```
+
+An optional call uses a generated typed stub rather than a PE `/DELAYLOAD` descriptor. `Is<Name>Present()` and the call share the same lookup, so eager and optional functions can come from the same DLL. The resolver searches System32; Windows can reuse an already-loaded module with the same name. Successful lookups retain a module reference, failed lookups can be retried, and probes preserve the thread's last error. An unguarded call to an unavailable API fails fast. Resolve optional imports outside `DllMain` and other loader-lock paths.
+
+The selected projection supports Windows x64, named exports, scalar and enum ABI types, simple native typedefs, and pointers to opaque structs. It rejects unsupported or ambiguous signatures and ordinal imports. The legacy namespace headers remain a separate projection.
+
+### Build the demo
+
+Build `cppwin32\cppwin32.sln`, then run:
+
+```powershell
+$vcTools = Split-Path (Get-Command cl.exe).Source
+.\test\ImportDemo\Build-Demo.ps1 -Generator $cppwin32 -VcTools $vcTools `
+    -Output .\build\import-demo
+```
+
+Set `$cppwin32` to the built executable and run the script in an x64 Developer PowerShell with `nuget.exe` on `PATH`. The script restores the two pinned packages in `test\ImportDemo\packages.config`. `Microsoft.Windows.SDK.Win32Metadata` supplies `Windows.Win32.winmd`; `Microsoft.Windows.SDK.BuildTools` supplies `rc.exe`. The compiler, linker and librarian come from the C++ toolchain. Pass `-LlvmTools <path-to-LLVM-bin>` to compile with clang-cl and link with lld-link. The demo has an explicit entry point and uses the generated header, resource and archives without Windows SDK headers, prebuilt SDK import libraries or a CRT.
+
+Run with `-VerifyFailurePaths` in PowerShell 7 to build the fixture. The fixture checks aliases, last-error preservation, and unavailable exports and DLLs, including a DLL with the requested name alongside the executable.
+
 ## Contributing
 
 This project welcomes contributions and suggestions.  Most contributions require you to agree to a
