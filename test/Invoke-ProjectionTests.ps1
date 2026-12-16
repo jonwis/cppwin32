@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Build', 'LegacyNamespace', 'ImportsMSVC', 'ImportsLLVM')]
+    [ValidateSet('Build', 'LegacyNamespace', 'ImportsMSVC', 'ImportsLLVM', 'MsbuildLinkOrder')]
     [string]$Suite,
 
     [Parameter(Mandatory)]
@@ -90,6 +90,33 @@ if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or $env:VSCMD_ARG_HOST_ARCH -ne 'x64' -or
     throw 'Visual Studio did not initialize the x64 host and target environment.'
 }
 $vcTools = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64'
+
+if ($Suite -eq 'MsbuildLinkOrder') {
+    $packageList = [xml](Get-Content -LiteralPath "$PSScriptRoot\ImportDemo\packages.config" -Raw)
+    $metadataPackage = $packageList.SelectSingleNode('/packages/package[@id="Microsoft.Windows.SDK.Win32Metadata"]')
+    if (!$metadataPackage) {
+        throw 'Microsoft.Windows.SDK.Win32Metadata is missing from ImportDemo\packages.config.'
+    }
+    $metadata = (Get-Item -LiteralPath "$packagePath\$($metadataPackage.id).$($metadataPackage.version)\Windows.Win32.winmd").FullName
+    $probeOutput = Join-Path $outputPath 'msbuild-link-order'
+    if (Test-Path -LiteralPath $probeOutput) {
+        throw "MSBuild link-order probe requires fresh output: $probeOutput"
+    }
+    try {
+        & "$PSScriptRoot\ImportDemo\Test-MsbuildLinkOrder.ps1" -Generator $generator `
+            -Metadata $metadata -Output $probeOutput
+    }
+    finally {
+        if (Test-Path -LiteralPath $probeOutput -PathType Container) {
+            $probeDiagnostics = Join-Path $diagnostics 'msbuild-link-order'
+            New-Item -ItemType Directory -Force -Path $probeDiagnostics | Out-Null
+            Get-ChildItem -LiteralPath $probeOutput -File |
+                Where-Object { $_.Name -like '*.log' -or $_.Name -like '*.imports.txt' } |
+                ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $probeDiagnostics }
+        }
+    }
+    return
+}
 
 $runDemo = @{
     Generator = $generator
