@@ -53,6 +53,14 @@ jobs:
       - name: Test C++ type closure with LLVM
         run: .\test\Invoke-ProjectionTests.ps1 -Suite CppTypeClosureLLVM -Output $env:PROJECTION_TEST_OUTPUT
 
+      - name: Install pinned x64 .NET metadata authoring SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.405'
+
+      - name: Test hand-authored header metadata round-trip
+        run: .\test\Invoke-ProjectionTests.ps1 -Suite MetadataRoundTrip -Output $env:PROJECTION_TEST_OUTPUT
+
       - name: Upload projection diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
