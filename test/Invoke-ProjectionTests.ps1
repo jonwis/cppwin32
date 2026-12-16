@@ -115,7 +115,7 @@ if ($Suite -eq 'MsbuildLinkOrder') {
                 ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $probeDiagnostics }
         }
     }
-    return
+    exit 0
 }
 
 $runDemo = @{
