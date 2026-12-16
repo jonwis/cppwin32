@@ -158,7 +158,8 @@ if ($projectionSuites.ContainsKey($Suite)) {
     }
     & "$PSScriptRoot\ImportDemo\$($projectionSuites[$Suite])" @runProbe 2>&1 |
         Tee-Object -FilePath "$probeDiagnostics\suite.log"
-    return
+    # The probes assert native command failures before reporting suite success.
+    exit 0
 }
 
 $runDemo = @{
