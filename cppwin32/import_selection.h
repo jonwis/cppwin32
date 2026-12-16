@@ -78,7 +78,9 @@ namespace cppwin32
             auto const entry = std::string_view{ line }.substr(start, line.find_last_not_of(" \t\r") - start + 1);
             auto const separator = entry.find_first_of(" \t");
             auto const name = entry.substr(0, separator);
-            if (name.find('.') == name.npos || !import_namespace(name) ||
+            auto const prefix = !allow_fallback && name.back() == '*';
+            auto const qualified = name.substr(0, name.size() - prefix);
+            if (qualified.find('.') == qualified.npos || !import_namespace(qualified) ||
                 (!allow_fallback && separator != entry.npos))
             {
                 throw_invalid("Expected a qualified metadata export in ", path.string(), ": ", entry);
@@ -108,7 +110,7 @@ namespace cppwin32
                     }
                 }
             }
-            if (!entries.emplace(name, std::move(policy)).second)
+            if (!entries.emplace(name, std::move(policy)).second && !prefix)
             {
                 throw_invalid("Duplicate export in ", path.string(), ": ", name);
             }
@@ -179,9 +181,10 @@ namespace cppwin32
         }
     };
 
-    static import_type resolve_import_type(TypeSig const& signature, std::vector<TypeDef>& typedefs)
+    static import_type resolve_import_type(TypeSig const& signature, std::vector<TypeDef>& typedefs,
+        bool structure_field = false)
     {
-        if (signature.is_array() || signature.is_szarray())
+        if ((!structure_field && signature.is_array()) || signature.is_szarray())
         {
             throw_invalid("Array requires marshalling");
         }
@@ -215,11 +218,17 @@ namespace cppwin32
                         throw_invalid("Cyclic native typedef: ", type.TypeName());
                     }
                     typedefs.push_back(type);
-                    return resolve_import_type(fields.first.Signature().Type(), typedefs);
+                    auto const field = fields.first.Signature();
+                    if (structure_field && (fields.first.FieldMarshal() || field.CustomMod().first != field.CustomMod().second ||
+                        field.Type().is_array() || field.Type().has_custom_modifiers()))
+                    {
+                        throw_invalid("Unsupported native typedef field: ", type.TypeName());
+                    }
+                    return resolve_import_type(field.Type(), typedefs, structure_field);
                 }
                 auto const ns = type.TypeNamespace();
                 auto const name = type.TypeName();
-                if (!pointers || get_category(type) != category::struct_type ||
+                if ((!pointers && !structure_field) || get_category(type) != category::struct_type ||
                     !import_namespace(ns) || !import_identifier(name))
                 {
                     throw_invalid("Unsupported import type: ", ns, ".", name);
@@ -251,11 +260,12 @@ namespace cppwin32
     {
         import_type type;
         bool read_only{};
+        std::string_view name;
     };
 
     struct import_signature
     {
-        import_parameter result{ { ElementType::Void, {}, 0 }, false };
+        import_parameter result{ { ElementType::Void, {}, 0 }, false, {} };
         std::vector<import_parameter> params;
 
         import_signature(MethodDef const& method, delay_policy const& policy)
@@ -288,7 +298,7 @@ namespace cppwin32
                         throw_invalid("Fallback cannot safely clear parameter ", std::to_string(sequence));
                     }
                 }
-                return import_parameter{ type, read_only };
+                return import_parameter{ type, read_only, row != parameters.second ? row.Name() : std::string_view{} };
             };
             if (sig.CallConvention() != CallingConvention::Default)
             {
@@ -365,11 +375,14 @@ namespace cppwin32
         {
             throw_invalid("Export list is empty");
         }
-        for (auto const& [name, fallback] : optional)
+        std::vector<std::string_view> prefixes;
+        std::set<std::string_view> unmatched;
+        for (auto const& [name, unused] : names)
         {
-            if (!names.count(name))
+            unmatched.insert(name);
+            if (name.back() == '*')
             {
-                throw_invalid("Delay-load export is not selected: ", name);
+                prefixes.push_back(name);
             }
         }
 
@@ -395,7 +408,16 @@ namespace cppwin32
             auto const entry = row.ImportName();
             auto const is_loader = !optional.empty() &&
                 std::find(std::begin(loader_exports), std::end(loader_exports), entry) != std::end(loader_exports);
-            if (!names.count(name) && !is_loader)
+            auto const exact = names.count(name) != 0;
+            auto const matches = [&](std::string_view selector)
+            {
+                auto const prefix = selector.substr(0, selector.size() - 1);
+                auto const dot = prefix.rfind('.');
+                return owner.TypeNamespace() == prefix.substr(0, dot) &&
+                    method_name.substr(0, prefix.size() - dot - 1) == prefix.substr(dot + 1);
+            };
+            auto const matched = exact || std::any_of(prefixes.begin(), prefixes.end(), matches);
+            if (!matched && !is_loader)
             {
                 continue;
             }
@@ -413,7 +435,7 @@ namespace cppwin32
                     throw_invalid("Delay-load runtime requires this eager export: ", name);
                 }
             }
-            if (!names.count(name))
+            if (!matched)
             {
                 continue;
             }
@@ -428,6 +450,25 @@ namespace cppwin32
             {
                 throw_invalid("Ambiguous x64 import: ", name);
             }
+            unmatched.erase(name);
+            for (auto prefix : prefixes)
+            {
+                if (matches(prefix))
+                {
+                    unmatched.erase(prefix);
+                }
+            }
+        }
+        if (!unmatched.empty())
+        {
+            throw_invalid("No public named P/Invoke for x64: ", *unmatched.begin());
+        }
+        for (auto const& [name, fallback] : optional)
+        {
+            if (!selected.count(name))
+            {
+                throw_invalid("Delay-load export is not selected: ", name);
+            }
         }
 
         std::set<std::string_view> eager_symbols;
@@ -440,14 +481,9 @@ namespace cppwin32
             throw_invalid("Metadata unit does not contain all kernel32 delay-load runtime imports");
         }
         delay_policy const no_fallback;
-        for (auto const& [name, unused] : names)
+        for (auto const& [name, target] : selected)
         {
-            auto const found = selected.find(name);
-            if (found == selected.end())
-            {
-                throw_invalid("No public named P/Invoke for x64: ", name);
-            }
-            auto const& [method, dll, entry] = found->second;
+            auto const& [method, dll, entry] = target;
             auto const option = optional.find(name);
             auto const lazy = option != optional.end();
             auto sig = [&]
@@ -470,7 +506,7 @@ namespace cppwin32
                 }
                 dlls[dll].insert(entry);
             }
-            declarations.emplace(name, import_declaration{ found->second, std::move(sig),
+            declarations.emplace(name, import_declaration{ target, std::move(sig),
                 lazy ? std::optional{ option->second } : std::nullopt });
         }
         for (auto const& [name, fallback] : optional)
@@ -533,9 +569,9 @@ namespace cppwin32
         std::string args;
     };
 
-    template <typename RenderType>
+    template <typename RenderType, typename ArgName>
     static import_signature_text render_import_signature(import_signature const& sig, RenderType render_type,
-        std::string_view arg_prefix, std::string_view empty_params)
+        ArgName arg_name, std::string_view empty_params)
     {
         auto render_param = [&](import_parameter const& param)
         {
@@ -556,7 +592,7 @@ namespace cppwin32
                 text.params += ", ";
                 text.args += ", ";
             }
-            auto const arg = std::string{ arg_prefix } + std::to_string(i + 1);
+            auto const arg = arg_name(i);
             text.params += render_param(sig.params[i]) + ' ' + arg;
             text.args += arg;
         }

@@ -26,7 +26,7 @@ namespace cppwin32
         }
     }
 
-    static void claim_c99_name(std::set<std::string>& names, std::string_view name, std::string_view owner)
+    static bool usable_c99_name(std::string_view name)
     {
         static std::set<std::string_view> const reserved{
             "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break",
@@ -47,11 +47,16 @@ namespace cppwin32
         {
             return name.size() >= value.size() && name.substr(name.size() - value.size()) == value;
         };
-        if (!import_identifier(name) || name.front() == '_' || name.find("__") != name.npos ||
+        return !(!import_identifier(name) || name.front() == '_' || name.find("__") != name.npos ||
             name.substr(0, 9) == "cppwin32_" || name.substr(0, 9) == "CPPWIN32_" || reserved.count(name) ||
             (fixed_width && suffix("_t")) || (limits && (suffix("_MIN") || suffix("_MAX") || suffix("_C"))) ||
             name == "PTRDIFF_MIN" || name == "PTRDIFF_MAX" || name == "SIG_ATOMIC_MIN" || name == "SIG_ATOMIC_MAX" ||
-            name == "SIZE_MAX" || name == "WCHAR_MIN" || name == "WCHAR_MAX" || name == "WINT_MIN" || name == "WINT_MAX")
+            name == "SIZE_MAX" || name == "WCHAR_MIN" || name == "WCHAR_MAX" || name == "WINT_MIN" || name == "WINT_MAX");
+    }
+
+    static void claim_c99_name(std::set<std::string>& names, std::string_view name, std::string_view owner)
+    {
+        if (!usable_c99_name(name))
         {
             throw_invalid("Reserved or invalid C99 identifier: ", name, " in ", owner);
         }
@@ -61,11 +66,199 @@ namespace cppwin32
         }
     }
 
-    static void write_c99_imports(import_selection const& selection, std::filesystem::path const& output, bool direct_coff)
+    struct c99_import_types
+    {
+        struct member
+        {
+            std::string_view name;
+            std::string base;
+            size_t pointers;
+            uint32_t count;
+            bool needs_definition;
+        };
+
+        enum class definition_state { pending, writing, written };
+
+        struct structure
+        {
+            TypeDef type;
+            uint16_t pack{ 8 };
+            std::vector<member> members;
+            definition_state state{};
+        };
+
+        std::set<std::string>& names;
+        std::map<std::string, structure, std::less<>> structures;
+        std::vector<std::string_view> pending;
+
+        std::string base_name(import_type const& type, std::string_view owner)
+        {
+            if (!type.opaque)
+            {
+                return std::string{ c99_import_primitive(type.element) };
+            }
+            auto const original = type.opaque.TypeName();
+            auto const start = original.find_first_not_of('_');
+            if (start == original.npos)
+            {
+                throw_invalid("Unsupported C99 opaque type name: ", original, " in ", owner);
+            }
+            auto const alias = std::string{ original.substr(start) } + "_t";
+            auto const [tag, inserted] = structures.try_emplace(alias, structure{ type.opaque, 8, {}, {} });
+            if (inserted)
+            {
+                claim_c99_name(names, alias, owner);
+                pending.push_back(tag->first);
+            }
+            else if (tag->second.type != type.opaque)
+            {
+                throw_invalid("C99 opaque type collision: ", alias, " in ", owner);
+            }
+            return alias;
+        }
+
+        void read_structure(structure& item)
+        {
+            auto const type = item.type;
+            auto const qualified = std::string{ type.TypeNamespace() } + '.' + std::string{ type.TypeName() };
+            if (type.Flags().Layout() != TypeLayout::SequentialLayout ||
+                get_attribute(type, import_metadata_namespace, "NativeBitfieldAttribute"))
+            {
+                throw_invalid("Unsupported C99 structure layout: ", qualified);
+            }
+            auto const& layouts = type.get_database().ClassLayout;
+            auto const layout = std::find_if(layouts.begin(), layouts.end(),
+                [&](ClassLayout const& row) { return row.Parent() == type; });
+            if (layout != layouts.end())
+            {
+                auto const pack = layout.PackingSize();
+                if (layout.ClassSize() != 0 || (pack && (pack > 16 || (pack & (pack - 1)))))
+                {
+                    throw_invalid("Unsupported C99 packing or explicit size: ", qualified);
+                }
+                if (pack)
+                {
+                    item.pack = pack;
+                }
+            }
+
+            std::set<std::string_view> field_names;
+            auto const fields = type.FieldList();
+            for (auto field = fields.first; field != fields.second; ++field)
+            {
+                if (field.Flags().Static())
+                {
+                    continue;
+                }
+                auto const name = field.Name();
+                auto const owner = qualified + '.' + std::string{ name };
+                auto const sig = field.Signature();
+                auto const& signature = sig.Type();
+                if (!usable_c99_name(name) || !field_names.insert(name).second || field.FieldMarshal() ||
+                    sig.CustomMod().first != sig.CustomMod().second || signature.has_custom_modifiers() ||
+                    get_attribute(field, import_metadata_namespace, "NativeBitfieldAttribute"))
+                {
+                    throw_invalid("Unsupported C99 structure field: ", owner);
+                }
+                uint32_t count{};
+                if (signature.is_array())
+                {
+                    auto const& sizes = signature.array_sizes();
+                    if (signature.array_rank() != 1 || sizes.size() != 1 || sizes.front() == 0 ||
+                        !signature.is_zero_based_array())
+                    {
+                        throw_invalid("Unsupported C99 fixed array: ", owner);
+                    }
+                    count = sizes.front();
+                }
+                try
+                {
+                    std::vector<TypeDef> typedefs;
+                    auto const abi = resolve_import_type(signature, typedefs, true);
+                    if (abi.is_scalar(ElementType::Void))
+                    {
+                        throw_invalid("Structure field cannot have type void");
+                    }
+                    item.members.push_back({ name, base_name(abi, qualified), abi.pointers, count,
+                        abi.opaque && abi.pointers == 0 });
+                }
+                catch (std::invalid_argument const& e)
+                {
+                    throw_invalid(owner, ": ", e.what());
+                }
+            }
+            if (item.members.empty())
+            {
+                throw_invalid("Cannot emit an empty C99 structure: ", qualified);
+            }
+        }
+
+        void write_definition(writer& projection, std::string_view name, structure& item)
+        {
+            if (item.state == definition_state::written)
+            {
+                return;
+            }
+            if (item.state == definition_state::writing)
+            {
+                throw_invalid("Cyclic C99 structure layout: ", name);
+            }
+            item.state = definition_state::writing;
+            for (auto const& field : item.members)
+            {
+                if (field.needs_definition)
+                {
+                    write_definition(projection, field.base, structures.at(field.base));
+                }
+            }
+            projection.write("#pragma pack(push, %)\nstruct %\n{\n", static_cast<uint32_t>(item.pack), name);
+            for (auto const& field : item.members)
+            {
+                if (structures.count(field.name))
+                {
+                    throw_invalid("C99 structure field collides with a type: ", name, ".", field.name);
+                }
+                projection.write("    %% %", field.base, std::string(field.pointers, '*'), field.name);
+                if (field.count)
+                {
+                    projection.write("[%]", field.count);
+                }
+                projection.write(";\n");
+            }
+            projection.write("};\n#pragma pack(pop)\n\n");
+            item.state = definition_state::written;
+        }
+
+        void write(writer& projection, bool recursive)
+        {
+            if (recursive)
+            {
+                for (size_t i = 0; i != pending.size(); ++i)
+                {
+                    read_structure(structures.find(pending[i])->second);
+                }
+            }
+            for (auto const& [name, type] : structures)
+            {
+                projection.write("typedef struct % %;\n", name, name);
+            }
+            projection.write("\n");
+            if (recursive)
+            {
+                for (auto& [name, item] : structures)
+                {
+                    write_definition(projection, name, item);
+                }
+            }
+        }
+    };
+
+    static void write_c99_imports(import_selection const& selection, std::filesystem::path const& output,
+        bool direct_coff, bool recursive_types)
     {
         constexpr std::string_view arg_prefix = "cppwin32_arg";
         std::set<std::string> names{ selection.bootstrap.begin(), selection.bootstrap.end() };
-        std::map<std::string, TypeDef> opaque_types;
+        c99_import_types types{ names, {}, {} };
         writer header, stubs;
         for (auto const& [qualified, item] : selection.declarations)
         {
@@ -83,30 +276,29 @@ namespace cppwin32
             {
                 claim_c99_name(names, "Is" + std::string{ name } + "Present", qualified);
             }
-            auto const sig = render_import_signature(item.signature, [&](import_type const& type)
+            std::set<std::string> signature_types;
+            auto const render_type = [&](import_type const& type)
             {
-                if (!type.opaque)
+                auto base = types.base_name(type, qualified);
+                if (type.opaque)
                 {
-                    return std::string{ c99_import_primitive(type.element) };
+                    signature_types.insert(base);
                 }
-                auto const original = type.opaque.TypeName();
-                auto const start = original.find_first_not_of('_');
-                if (start == original.npos)
+                return base;
+            };
+            auto const internal_name = [&](size_t i) { return std::string{ arg_prefix } + std::to_string(i + 1); };
+            auto const stub_sig = render_import_signature(item.signature, render_type, internal_name, "void");
+            std::set<std::string_view> used_params;
+            auto const sig = render_import_signature(item.signature, render_type, [&](size_t i)
+            {
+                auto const candidate = item.signature.params[i].name;
+                if (usable_c99_name(candidate) && !signature_types.count(std::string{ candidate }) &&
+                    (item.delay || name == entry || entry != candidate) && used_params.insert(candidate).second)
                 {
-                    throw_invalid("Unsupported C99 opaque type name: ", original, " in ", qualified);
+                    return std::string{ candidate };
                 }
-                auto const alias = std::string{ original.substr(start) } + "_t";
-                auto const [tag, inserted] = opaque_types.emplace(alias, type.opaque);
-                if (inserted)
-                {
-                    claim_c99_name(names, alias, qualified);
-                }
-                else if (tag->second != type.opaque)
-                {
-                    throw_invalid("C99 opaque type collision: ", alias, " in ", qualified);
-                }
-                return alias;
-            }, arg_prefix, "void");
+                return internal_name(i);
+            }, "void");
             if (item.delay)
             {
                 header.write("bool __stdcall Is%Present(void);\n% __stdcall %(%);\n\n",
@@ -128,7 +320,7 @@ extern "C" % __stdcall %(%)
     {
         return reinterpret_cast<decltype(&%)>(cppwin32_address)(%);
     }
-)", name, dll, entry, name, name, sig.result, name, sig.params, name, name, sig.args);
+)", name, dll, entry, name, name, stub_sig.result, name, stub_sig.params, name, name, stub_sig.args);
                 write_import_fallback(stubs, *item.delay, arg_prefix, "UINTPTR_MAX");
                 stubs.write("}\n\n");
             }
@@ -155,11 +347,7 @@ extern "C" {
 #endif
 
 )");
-        for (auto const& [name, type] : opaque_types)
-        {
-            projection.write("typedef struct % %;\n", name, name);
-        }
-        projection.write("\n");
+        types.write(projection, recursive_types);
         projection.write(header.flush_to_string());
         projection.write("#ifdef __cplusplus\n}\n#endif\n");
         save_import_projection(selection, projection, stubs, output, direct_coff);

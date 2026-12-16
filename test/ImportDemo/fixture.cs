@@ -7,6 +7,23 @@ namespace Fixture
 
     public struct Frame { public int Value; }
 
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public unsafe struct Packed
+    {
+        public byte Kind;
+        public Frame Value;
+        public Link* Next;
+    }
+
+    public unsafe struct Link { public Packed* Previous; }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct Overlaid
+    {
+        [FieldOffset(0)] public int Signed;
+        [FieldOffset(0)] public uint Unsigned;
+    }
+
     public static unsafe class Apis
     {
         [DllImport("kernel32.dll", EntryPoint = "GetCurrentProcessId", ExactSpelling = true)]
@@ -16,7 +33,7 @@ namespace Fixture
         public static extern void WakeByAddressSingle(void* address);
 
         [DllImport("kernel32.dll", EntryPoint = "MulDiv", ExactSpelling = true)]
-        public static extern int Scale(int value, int numerator, int denominator);
+        public static extern int Scale(int @switch, int num\u00e9rator, int denominator);
 
         [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
         public static extern uint MissingExport();
@@ -67,6 +84,12 @@ namespace Fixture
 
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern void Opaque(Frame* value);
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        public static extern void PackedPointer(Packed* value);
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        public static extern void ExplicitPointer(Overlaid* value);
 
         [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
         public static extern uint Frame_t();

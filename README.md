@@ -15,7 +15,7 @@ This project is still in the early stages and will continue to grow and evolve. 
 
 ## Generate x64 import libraries
 
-The selected-import projection emits `win32\imports.h` and COFF libraries from one `.winmd` and a list of qualified API names. Each line in the export list names a public P/Invoke, for example `Windows.Win32.Storage.FileSystem.CreateFile2`. Blank lines and lines beginning with `#` are ignored. The DLL and exact export spelling come from the metadata.
+The selected-import projection emits `win32\imports.h` and COFF libraries from one `.winmd` and a list of qualified API names. Each line in the export list names a public P/Invoke, for example `Windows.Win32.Storage.FileSystem.CreateFile2`. A trailing `*` matches API names with that prefix in the exact namespace, for example `Windows.Win32.Storage.FileSystem.FindFirstFile*`. Matches are emitted once if selectors overlap. An unmatched selector is an error. Blank lines and lines beginning with `#` are ignored. The DLL and exact export spelling come from the metadata. The `-Delay` list uses exact names.
 
 Run `cppwin32\New-ImportLibraries.ps1` with `-Generator`, `-Metadata`, `-Exports`, and a fresh `-Output` directory. The script runs cppwin32 and uses the x64 MSVC librarian (`lib.exe` by default). Pass `-Delay` with a second file listing the selected APIs to resolve on first use. Link the generated `.lib` files and add the output directory to your include path.
 
@@ -58,7 +58,9 @@ The selected projection supports Windows x64, named exports, scalar and enum ABI
 
 Pass `-C99` to `New-ImportLibraries.ps1` or `-c99` with `cppwin32.exe -imports`. The `win32\imports.h` header declares x64 imports with C linkage and exposes the selected names in the global namespace. The generator rejects collisions among API names, eager export names, presence probes, and opaque type names. Use a fresh output directory for each projection.
 
-The header uses `<stdint.h>` for fixed-width scalars and enum underliers, `uint16_t` for UTF-16 code units, and `intptr_t` or `uintptr_t` for pointer-sized integers. Pass UTF-16 buffers as `uint16_t` arrays. Opaque structs use a `<Name>_t` typedef and matching struct tag, with leading underscores removed from the metadata name. The header covers the ABI of the selected signatures; it does not supply SDK struct layouts, constants, or macros. Include it without the corresponding SDK declarations.
+The header preserves metadata parameter names when they are valid and unambiguous in C. It uses `<stdint.h>` for fixed-width scalars and enum underliers, `uint16_t` for UTF-16 code units, and `intptr_t` or `uintptr_t` for pointer-sized integers. Pass UTF-16 buffers as `uint16_t` arrays. Windows MSVC-target C uses 16-bit `wchar_t` for `L"..."` literals; ISO C99 does not require that width or encoding. Include the projection without the corresponding SDK declarations.
+
+Structs are opaque by default, with a `<Name>_t` typedef and matching struct tag. Leading underscores are removed from the metadata name. Pass `-RecursiveTypes` with `-C99` (or `-recursive-types` with `-c99`) to emit definitions for structs that the selected signatures reference and their field types. For example, an export list containing `Windows.Win32.Storage.FileSystem.FindFirstFile*` emits `WIN32_FIND_DATAA_t`, `WIN32_FIND_DATAW_t`, and their nested `FILETIME_t` fields. The projection preserves sequential field order, fixed-size arrays, and supported packing, and rejects layouts it cannot represent, such as explicit field offsets. It does not infer a type for `void*` or supply SDK constants or macros.
 
 `-DirectCoff` and `-Delay` work with either header. Optional APIs retain `Is<Name>Present()` and their configured fallback behavior. The script compiles the private delay stubs as C++17 with the compiler's standard headers; consumer code does not need `windows.h`.
 

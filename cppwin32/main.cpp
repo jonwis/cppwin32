@@ -39,6 +39,7 @@ namespace cppwin32
         { "delay", 0, 1, "<file>", "Lazily resolve a subset of the named imports" },
         { "coff", 0, 0, {}, "Emit COFF import libraries directly instead of .def files" },
         { "c99", 0, 0, {}, "Emit a C99 header for the selected x64 imports" },
+        { "recursive-types", 0, 0, {}, "Emit complete ABI types used by the selected C99 imports" },
     };
 
 
@@ -173,6 +174,10 @@ Where <spec> is one or more of:
                 throw usage_exception{};
             }
 
+            if (args.exists("recursive-types") && (!args.exists("c99") || !args.exists("imports")))
+            {
+                throw_invalid("-recursive-types requires -c99 and -imports");
+            }
             if (args.exists("imports"))
             {
                 if (args.value("imports").empty() || args.value("output").empty() ||
@@ -187,7 +192,7 @@ Where <spec> is one or more of:
                 auto const direct_coff = args.exists("coff");
                 if (args.exists("c99"))
                 {
-                    write_c99_imports(selected, output, direct_coff);
+                    write_c99_imports(selected, output, direct_coff, args.exists("recursive-types"));
                 }
                 else
                 {

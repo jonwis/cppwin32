@@ -56,7 +56,8 @@ namespace cppwin32
             {
                 throw_invalid("Projected name collision: ", qualified);
             }
-            auto const sig = render_import_signature(item.signature, render_type, arg_prefix, "");
+            auto const sig = render_import_signature(item.signature, render_type,
+                [&](size_t i) { return std::string{ arg_prefix } + std::to_string(i + 1); }, "");
             if (item.delay)
             {
                 header.write("namespace win32::@\n{\n    bool Is%Present() noexcept;\n    % %(%) noexcept;\n}\n\n",

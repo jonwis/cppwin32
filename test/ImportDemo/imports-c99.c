@@ -1,6 +1,63 @@
+#if defined(CPPWIN32_RECURSIVE) || defined(CPPWIN32_PACKED)
+#include <stddef.h>
+#pragma pack(push, 1)
+#endif
+
 #include "win32/imports.h"
 
-#if defined(CPPWIN32_NATIVE_DELAY)
+#if defined(CPPWIN32_RECURSIVE) || defined(CPPWIN32_PACKED)
+struct enclosing_pack { uint8_t first; uint32_t second; };
+#pragma pack(pop)
+typedef char check_restored_pack[offsetof(struct enclosing_pack, second) == 1 ? 1 : -1];
+#endif
+
+#if defined(CPPWIN32_RECURSIVE)
+
+typedef char check_filetime[sizeof(FILETIME_t) == 8 && offsetof(FILETIME_t, dwHighDateTime) == 4 ? 1 : -1];
+typedef char check_find_w[sizeof(WIN32_FIND_DATAW_t) == 592 &&
+    offsetof(WIN32_FIND_DATAW_t, ftCreationTime) == 4 &&
+    offsetof(WIN32_FIND_DATAW_t, nFileSizeLow) == 32 &&
+    offsetof(WIN32_FIND_DATAW_t, cFileName) == 44 &&
+    offsetof(WIN32_FIND_DATAW_t, cAlternateFileName) == 564 &&
+    sizeof(((WIN32_FIND_DATAW_t*)0)->cFileName[0]) == 2 ? 1 : -1];
+typedef char check_find_a[sizeof(WIN32_FIND_DATAA_t) == 320 &&
+    offsetof(WIN32_FIND_DATAA_t, cFileName) == 44 &&
+    offsetof(WIN32_FIND_DATAA_t, cAlternateFileName) == 304 &&
+    sizeof(((WIN32_FIND_DATAA_t*)0)->cFileName[0]) == 1 ? 1 : -1];
+
+void probe_entry(void)
+{
+    static const uint16_t pattern[] = { '*', 0 };
+    static const uint8_t pattern_ansi[] = { '*', 0 };
+    static WIN32_FIND_DATAW_t wide;
+    static WIN32_FIND_DATAA_t narrow;
+    void* wide_search = FindFirstFileW(pattern, &wide);
+    void* narrow_search = FindFirstFileA(pattern_ansi, &narrow);
+    if (wide_search == (void*)UINTPTR_MAX || narrow_search == (void*)UINTPTR_MAX ||
+        !wide.cFileName[0] || !narrow.cFileName[0] ||
+        !FindClose(wide_search) || !FindClose(narrow_search))
+    {
+        ExitProcess(1);
+    }
+    ExitProcess(0);
+}
+
+#elif defined(CPPWIN32_PACKED)
+
+typedef char check_pack[sizeof(Packed_t) == 13 && offsetof(Packed_t, Value) == 1 &&
+    offsetof(Packed_t, Next) == 5 && sizeof(Link_t) == 8 ? 1 : -1];
+
+void probe_entry(void)
+{
+    static Packed_t item;
+    static Link_t link;
+    item.Next = &link;
+    link.Previous = &item;
+    item.Next->Previous->Value.Value = 7;
+    ExitProcess(item.Value.Value == 7 ? 0 : 1);
+}
+
+#elif defined(CPPWIN32_NATIVE_DELAY)
 
 long __stdcall __HrLoadAllImportsForDll(const char* dll);
 extern uint32_t (__stdcall* __imp_GetDpiForSystem)(void);
