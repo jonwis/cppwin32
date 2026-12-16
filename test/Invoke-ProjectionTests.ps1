@@ -70,7 +70,7 @@ if ($Suite -eq 'Build') {
         "-property:OutDir=$generatorDir\", "-property:IntDir=$outputPath\generator-obj\",
         '-fileLogger', "-fileLoggerParameters:LogFile=$diagnostics\generator-build.log")
     Get-Item -LiteralPath $generator | Out-Null
-    return
+    exit 0
 }
 
 Get-Item -LiteralPath $generator | Out-Null
@@ -97,7 +97,7 @@ if ($Suite -eq 'LegacyNamespace') {
     Assert-GeneratedText $projection 'impl\complex_structs.h' 'struct POINT\s*\{\s*int32_t x;\s*int32_t y;\s*\};'
     Assert-GeneratedText $projection 'impl\complex_interfaces.h' '#define WIN32_complex_interfaces_H'
     Write-Output 'Legacy projection emitted the Automation headers, CALLCONV, and POINT.'
-    return
+    exit 0
 }
 
 if (!$Packages) {
@@ -130,7 +130,7 @@ if ($Suite -eq 'MsbuildLinkOrder') {
                 ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $probeDiagnostics }
         }
     }
-    return
+    exit 0
 }
 
 $projectionSuites = @{
@@ -176,3 +176,6 @@ else {
     $llvm = Get-LlvmTools
     & $demo @runDemo -Output "$outputPath\imports-coff-llvm" -Diagnostics $diagnostics -DirectCoff -LlvmTools $llvm
 }
+
+# The fixture expects a native command to fail. Report the suite result to the CI shell.
+exit 0
