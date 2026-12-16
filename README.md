@@ -54,6 +54,27 @@ After the convention, list the space-separated, one-based indices of any outputs
 
 The selected projection supports Windows x64, named exports, scalar and enum ABI types, simple native typedefs, and pointers to opaque structs. It rejects unsupported or ambiguous signatures and ordinal imports. The legacy namespace headers remain a separate projection.
 
+### Prefer generated libraries in MSBuild
+
+Set `CppWin32ImportLibrariesDir` to the generated library directory and import [`cppwin32\CppWin32.ImportLibraries.targets`](cppwin32/CppWin32.ImportLibraries.targets) after `Microsoft.Cpp.targets` in your `.vcxproj`. Adjust the import path for your checkout:
+
+```xml
+<PropertyGroup Condition="'$(Platform)' == 'x64'">
+  <CppWin32ImportLibrariesDir>generated\imports</CppWin32ImportLibrariesDir>
+</PropertyGroup>
+<Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+<Import Project="..\cppwin32\CppWin32.ImportLibraries.targets" />
+```
+
+Relative library directories resolve from the `.vcxproj` directory. Before linking, the target prepends the full paths of the `.lib` files directly in that directory to `Link.AdditionalDependencies`. The original dependencies keep their order and resolve symbols the generated archives do not supply. An unset property leaves the link unchanged. A configured directory must exist and contain at least one `.lib` when the project links.
+
+Run the VC++ link-order probe from a VS 2022 x64 Developer PowerShell with a built generator and the restored `Windows.Win32.winmd` from `test\ImportDemo\packages.config`. Use a fresh output directory:
+
+```powershell
+.\test\ImportDemo\Test-MsbuildLinkOrder.ps1 -Generator $cppwin32 -Metadata $winmd `
+    -Output .\build\msbuild-link-order
+```
+
 ### Build the demo
 
 Build `cppwin32\cppwin32.sln`, then run:

@@ -1,0 +1,23 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Target Name="CppWin32PrependImportLibraries"
+          BeforeTargets="Link"
+          Condition="'$(CppWin32ImportLibrariesDir)' != '' and '@(Link)' != ''">
+    <PropertyGroup>
+      <_CppWin32ImportLibrariesDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(CppWin32ImportLibrariesDir)'))</_CppWin32ImportLibrariesDir>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_CppWin32ImportLibrariesDir)')"
+           Code="CPPWIN32001"
+           Text="CppWin32ImportLibrariesDir '$(_CppWin32ImportLibrariesDir)' does not exist." />
+    <ItemGroup>
+      <_CppWin32ImportLibrary Include="$(_CppWin32ImportLibrariesDir)*.lib" />
+    </ItemGroup>
+    <Error Condition="'@(_CppWin32ImportLibrary)' == ''"
+           Code="CPPWIN32002"
+           Text="CppWin32ImportLibrariesDir '$(_CppWin32ImportLibrariesDir)' contains no .lib files." />
+    <ItemGroup>
+      <Link Update="@(Link)">
+        <AdditionalDependencies>@(_CppWin32ImportLibrary->'%(FullPath)');%(Link.AdditionalDependencies)</AdditionalDependencies>
+      </Link>
+    </ItemGroup>
+  </Target>
+</Project>
