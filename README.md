@@ -105,20 +105,13 @@ Run with `-VerifyFailurePaths` in PowerShell 7 to build the fixture. The fixture
 
 Pass `-DirectCoff` to check reproducible libraries and eager PE imports from the generated archives. With MSVC, this also checks native `/DELAYLOAD:user32.dll` and verifies that the delay helper patches the import slot. Combine `-DirectCoff` and `-VerifyFailurePaths` to also exercise an archive with a long DLL name.
 
-Run the C integration probe in PowerShell 7 from an x64 Developer PowerShell with a built generator and the restored `Windows.Win32.winmd`:
-
-```powershell
-.\test\ImportDemo\Test-C99.ps1 -Generator $cppwin32 -Metadata $winmd -VcTools $vcTools `
-    -Output .\build\import-c-msvc
-.\test\ImportDemo\Test-C99.ps1 -Generator $cppwin32 -Metadata $winmd -VcTools $vcTools `
-    -LlvmTools $llvm -Output .\build\import-c-clang
-```
-
-Set `$llvm` to the LLVM `bin` directory. The probe compiles as MSVC C11 or Clang C99, runs the eager and optional calls, and checks their PE imports.
-
 ### Run the projection tests
 
-[Projection CI](.github/workflows/projection-ci.yml) runs the Windows x64 suites on pull requests. The legacy namespace smoke checks the bundled `test\Windows.Win32.winmd` for the expected headers, enum, and struct. The import suites build, run, and inspect the demo and fallback fixture with MSVC and LLVM. `MsbuildLinkOrder` checks generated archive precedence, SDK fallback, unset behavior, and invalid directories. Find step output in the pull request's Actions run and build logs and PE import listings in its `projection-diagnostics` artifact. The link-order probe's diagnostics are in the artifact's `msbuild-link-order` directory.
+[Projection CI](.github/workflows/projection-ci.yml) runs the Windows x64 suites on pull requests. The legacy namespace smoke checks the bundled `test\Windows.Win32.winmd` for expected headers and types. The import suites build, run, and inspect the demo and fallback fixture with MSVC and LLVM. `MsbuildLinkOrder` checks generated archive precedence, SDK fallback, unset behavior, and invalid directories.
+
+The C99 suites compile the same probe with MSVC C11 and strict Clang C99. They cover default and type-closure headers, ABI layouts, named enum constants, eager and delay-loaded calls, and unsupported input diagnostics. The C++ type-closure suites use MSVC and Clang C++17 to check namespaced layouts and enums, eager and delay-loaded calls, and that type closure leaves the generated archives unchanged.
+
+Find each suite in the pull request's Actions run. The `projection-diagnostics` artifact includes build logs and PE import listings, with separate directories for `msbuild-link-order` and each C99 and C++ type-closure suite.
 
 To run the same suites locally, use PowerShell 7, Visual Studio 2022 with the x64 C++ tools and Windows SDK, and LLVM installed under `%ProgramFiles%\LLVM`. Start with a fresh output directory and pass the directory containing the restored packages pinned in `test\ImportDemo\packages.config`:
 
@@ -129,6 +122,10 @@ $output = Join-Path $PWD 'build\projection-tests'
 .\test\Invoke-ProjectionTests.ps1 -Suite ImportsMSVC -Output $output -Packages $packages
 .\test\Invoke-ProjectionTests.ps1 -Suite ImportsLLVM -Output $output -Packages $packages
 .\test\Invoke-ProjectionTests.ps1 -Suite MsbuildLinkOrder -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite C99MSVC -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite C99LLVM -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite CppTypeClosureMSVC -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite CppTypeClosureLLVM -Output $output -Packages $packages
 ```
 
 `$packages` is the package directory; omit `-Packages` when the packages are already in `$output\packages`. The runner builds the generator with v143 at `$output\generator\cppwin32.exe` and keeps diagnostics under `$output\diagnostics`.

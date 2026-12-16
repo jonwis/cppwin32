@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$Metadata,
     [Parameter(Mandatory)][string]$VcTools,
     [Parameter(Mandatory)][string]$Output,
-    [string]$LlvmTools
+    [string]$LlvmTools,
+    [string]$Diagnostics
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,9 @@ function Test-Probe([string]$Name, [string]$Definition, [string[]]$Expected) {
     Invoke-Tool $exe @()
 
     $imports = Invoke-Tool (Join-Path $VcTools 'dumpbin.exe') @('/nologo', '/imports', $exe)
+    if ($Diagnostics) {
+        $imports | Set-Content -LiteralPath (Join-Path $Diagnostics "$Name.exe-imports.txt")
+    }
     $dlls = @($imports | ForEach-Object { if ($_ -match '^\s+(\S+\.dll)\s*$') { $Matches[1] } })
     $entries = @($imports | ForEach-Object { if ($_ -match '^\s+[0-9A-Fa-f]+\s+([A-Za-z_][A-Za-z_0-9]*)\s*$') { $Matches[1] } })
     if ($imports -match 'delay load imports' -or $dlls.Count -ne 1 -or $dlls[0] -ne 'kernel32.dll' -or
