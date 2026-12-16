@@ -104,17 +104,18 @@ $expectedVariants = @('FindFirstFileA', 'FindFirstFileW', 'FindFirstFileExA', 'F
 if ($variants.Count -ne $expectedVariants.Count -or
     @(Compare-Object $variants $expectedVariants -CaseSensitive).Count -ne 0 -or
     $findHeader -cnotmatch '#include <wchar\.h>' -or
-    $findHeader -cnotmatch 'FindFirstFileA\(const char\* lpFileName, WIN32_FIND_DATAA_t\* lpFindFileData\);' -or
-    $findHeader -cnotmatch 'FindFirstFileW\(const wchar_t\* lpFileName, WIN32_FIND_DATAW_t\* lpFindFileData\);' -or
+    $findHeader -cnotmatch 'FindFirstFileA\(const char\* lpFileName, WIN32_FIND_DATAA\* lpFindFileData\);' -or
+    $findHeader -cnotmatch 'FindFirstFileW\(const wchar_t\* lpFileName, WIN32_FIND_DATAW\* lpFindFileData\);' -or
     $findHeader -cnotmatch 'FindFirstFileNameW\([^;]*, wchar_t\* LinkName\);' -or
     $findHeader -cnotmatch 'GetStringTypeW\([^,]*, const wchar_t\* lpSrcStr, int32_t cchSrc, uint16_t\* lpCharType\);' -or
     $findHeader -cnotmatch 'GetEnvironmentVariableA\(const char\* lpName, char\* lpBuffer, uint32_t nSize\);' -or
     $findHeader -cnotmatch 'GetKeyboardState\(uint8_t\* lpKeyState\);' -or
     $findHeader -cnotmatch 'wchar_t cFileName\[260\];\s+wchar_t cAlternateFileName\[14\];' -or
     $findHeader -cnotmatch '(?m)^    char cFileName\[260\];\s+char cAlternateFileName\[14\];' -or
-    $opaqueHeader -cnotmatch 'typedef struct WIN32_FIND_DATAW_t WIN32_FIND_DATAW_t;' -or
-    $opaqueHeader -cmatch 'struct WIN32_FIND_DATAW_t\s*\{' -or $opaqueHeader -cmatch '\bFILETIME_t\b') {
-    throw 'Unexpected wildcard matches, text or numeric types, parameter names, or default opaque declarations.'
+    $opaqueHeader -cnotmatch 'typedef struct WIN32_FIND_DATAW WIN32_FIND_DATAW;' -or
+    $opaqueHeader -cmatch 'struct WIN32_FIND_DATAW\s*\{' -or $opaqueHeader -cmatch '\bFILETIME\b' -or
+    "$findHeader`n$opaqueHeader" -cmatch '\b(?:WIN32_FIND_DATA[AW]|FILETIME)_t\b') {
+    throw 'Unexpected wildcard matches, text or numeric types, parameter names, or structure declarations.'
 }
 Test-Probe 'find-recursive' $findRecursive 'CPPWIN32_RECURSIVE' @(
     'kernel32.dll!FindFirstFileA', 'kernel32.dll!FindFirstFileW', 'kernel32.dll!FindClose',
@@ -192,8 +193,9 @@ function Test-Rejection([string]$Name, [string[]]$Exports, [string]$Expected, [s
 Test-Rejection 'duplicate-name' @('Fixture.ProcessId', 'OtherFixture.ProcessId') 'C99 name collision: ProcessId'
 Test-Rejection 'duplicate-entry' @('Fixture.ProcessId', 'OtherFixture.GetCurrentProcessId') `
     'C99 name collision: GetCurrentProcessId'
-Test-Rejection 'duplicate-type' @('Fixture.Opaque', 'OtherFixture.OtherOpaque') 'C99 opaque type collision: Frame_t'
-Test-Rejection 'type-function-collision' @('Fixture.Opaque', 'Fixture.Frame_t') 'C99 name collision: Frame_t'
+Test-Rejection 'duplicate-type' @('Fixture.Opaque', 'OtherFixture.OtherOpaque') 'C99 opaque type collision: Frame\b'
+Test-Rejection 'type-function-collision' @('Fixture.Opaque', 'OtherFixture.Frame') 'C99 name collision: Frame\b'
+Test-Rejection 'reserved-type' @('Fixture.ReservedPointer') 'Reserved or invalid C99 identifier: struct\b'
 $scaleDelay = Join-Path $outputPath 'scale-delay.txt'
 Set-Content -LiteralPath $scaleDelay -Value 'Fixture.Scale'
 Test-Rejection 'duplicate-probe' @('Fixture.Scale', 'OtherFixture.IsScalePresent') `

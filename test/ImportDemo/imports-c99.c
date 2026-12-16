@@ -13,24 +13,24 @@ typedef char check_restored_pack[offsetof(struct enclosing_pack, second) == 1 ? 
 
 #if defined(CPPWIN32_RECURSIVE)
 
-typedef char check_filetime[sizeof(FILETIME_t) == 8 && offsetof(FILETIME_t, dwHighDateTime) == 4 ? 1 : -1];
-typedef char check_find_w[sizeof(WIN32_FIND_DATAW_t) == 592 &&
-    offsetof(WIN32_FIND_DATAW_t, ftCreationTime) == 4 &&
-    offsetof(WIN32_FIND_DATAW_t, nFileSizeLow) == 32 &&
-    offsetof(WIN32_FIND_DATAW_t, cFileName) == 44 &&
-    offsetof(WIN32_FIND_DATAW_t, cAlternateFileName) == 564 &&
-    sizeof(((WIN32_FIND_DATAW_t*)0)->cFileName[0]) == 2 ? 1 : -1];
-typedef char check_find_a[sizeof(WIN32_FIND_DATAA_t) == 320 &&
-    offsetof(WIN32_FIND_DATAA_t, cFileName) == 44 &&
-    offsetof(WIN32_FIND_DATAA_t, cAlternateFileName) == 304 &&
-    sizeof(((WIN32_FIND_DATAA_t*)0)->cFileName[0]) == 1 ? 1 : -1];
+typedef char check_filetime[sizeof(FILETIME) == 8 && offsetof(struct FILETIME, dwHighDateTime) == 4 ? 1 : -1];
+typedef char check_find_w[sizeof(WIN32_FIND_DATAW) == 592 &&
+    offsetof(WIN32_FIND_DATAW, ftCreationTime) == 4 &&
+    offsetof(WIN32_FIND_DATAW, nFileSizeLow) == 32 &&
+    offsetof(WIN32_FIND_DATAW, cFileName) == 44 &&
+    offsetof(WIN32_FIND_DATAW, cAlternateFileName) == 564 &&
+    sizeof(((WIN32_FIND_DATAW*)0)->cFileName[0]) == 2 ? 1 : -1];
+typedef char check_find_a[sizeof(WIN32_FIND_DATAA) == 320 &&
+    offsetof(WIN32_FIND_DATAA, cFileName) == 44 &&
+    offsetof(WIN32_FIND_DATAA, cAlternateFileName) == 304 &&
+    sizeof(((WIN32_FIND_DATAA*)0)->cFileName[0]) == 1 ? 1 : -1];
 typedef int32_t (__stdcall* key_state_signature)(uint8_t*);
 typedef char check_key_state[sizeof(1 ? &GetKeyboardState : (key_state_signature)0) ? 1 : -1];
 
 void probe_entry(void)
 {
-    static WIN32_FIND_DATAW_t wide;
-    static WIN32_FIND_DATAA_t narrow;
+    static struct WIN32_FIND_DATAW wide;
+    static struct WIN32_FIND_DATAA narrow;
     static uint16_t character_type;
     void* wide_search = FindFirstFileW(L"*", &wide);
     void* narrow_search = FindFirstFileA("*", &narrow);
@@ -46,13 +46,13 @@ void probe_entry(void)
 
 #elif defined(CPPWIN32_PACKED)
 
-typedef char check_pack[sizeof(Packed_t) == 13 && offsetof(Packed_t, Value) == 1 &&
-    offsetof(Packed_t, Next) == 5 && sizeof(Link_t) == 8 ? 1 : -1];
+typedef char check_pack[sizeof(Packed) == 13 && offsetof(Packed, Value) == 1 &&
+    offsetof(Packed, Next) == 5 && sizeof(Link_t) == 8 ? 1 : -1];
 
 void probe_entry(void)
 {
-    static Packed_t item;
-    static Link_t link;
+    static Packed item;
+    static struct Link_t link;
     item.Next = &link;
     link.Previous = &item;
     item.Next->Previous->Value.Value = 7;
@@ -125,9 +125,9 @@ void probe_entry(void)
 
 typedef int32_t (__stdcall* close_signature)(void*);
 typedef void* (__stdcall* create_signature)(const wchar_t*, uint32_t, uint32_t, uint32_t,
-    CREATEFILE2_EXTENDED_PARAMETERS_t*);
+    CREATEFILE2_EXTENDED_PARAMETERS*);
 typedef void* (__stdcall* create_tag_signature)(const wchar_t*, uint32_t, uint32_t, uint32_t,
-    struct CREATEFILE2_EXTENDED_PARAMETERS_t*);
+    struct CREATEFILE2_EXTENDED_PARAMETERS*);
 typedef char check_close[sizeof(1 ? &CloseHandle : (close_signature)0) ? 1 : -1];
 typedef char check_create[sizeof(1 ? &CreateFile2 : (create_signature)0) ? 1 : -1];
 typedef char check_create_tag[sizeof(1 ? &CreateFile2 : (create_tag_signature)0) ? 1 : -1];

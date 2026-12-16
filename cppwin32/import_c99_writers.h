@@ -105,7 +105,7 @@ namespace cppwin32
             {
                 throw_invalid("Unsupported C99 opaque type name: ", original, " in ", owner);
             }
-            auto const alias = std::string{ original.substr(start) } + "_t";
+            auto const alias = std::string{ original.substr(start) };
             auto const [tag, inserted] = structures.try_emplace(alias, structure{ type.opaque, 8, {}, {} });
             if (inserted)
             {

@@ -12,10 +12,12 @@ namespace Fixture
     {
         public byte Kind;
         public Frame Value;
-        public Link* Next;
+        public Link_t* Next;
     }
 
-    public unsafe struct Link { public Packed* Previous; }
+    public unsafe struct Link_t { public Packed* Previous; }
+
+    public struct _struct { public int Value; }
 
     [StructLayout(LayoutKind.Explicit)]
     public struct Overlaid
@@ -91,8 +93,8 @@ namespace Fixture
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern void ExplicitPointer(Overlaid* value);
 
-        [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
-        public static extern uint Frame_t();
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        public static extern void ReservedPointer(_struct* value);
 
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern void ByValue(Frame value);
@@ -113,6 +115,9 @@ namespace OtherFixture
 
         [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
         public static extern uint IsScalePresent();
+
+        [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
+        public static extern uint Frame();
 
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern void OtherOpaque(_Frame* value);
