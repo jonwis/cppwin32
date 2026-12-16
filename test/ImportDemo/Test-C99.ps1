@@ -133,7 +133,8 @@ function Test-Rejection([string]$Name, [string[]]$Exports, [string]$Expected, [s
 Test-Rejection 'duplicate-name' @('Fixture.ProcessId', 'OtherFixture.ProcessId') 'C99 name collision: ProcessId'
 Test-Rejection 'duplicate-entry' @('Fixture.ProcessId', 'OtherFixture.GetCurrentProcessId') `
     'C99 name collision: GetCurrentProcessId'
-Test-Rejection 'duplicate-tag' @('Fixture.Opaque', 'OtherFixture.OtherOpaque') 'C99 opaque tag collision'
+Test-Rejection 'duplicate-type' @('Fixture.Opaque', 'OtherFixture.OtherOpaque') 'C99 opaque type collision: Frame_t'
+Test-Rejection 'type-function-collision' @('Fixture.Opaque', 'Fixture.Frame_t') 'C99 name collision: Frame_t'
 $scaleDelay = Join-Path $outputPath 'scale-delay.txt'
 Set-Content -LiteralPath $scaleDelay -Value 'Fixture.Scale'
 Test-Rejection 'duplicate-probe' @('Fixture.Scale', 'OtherFixture.IsScalePresent') `

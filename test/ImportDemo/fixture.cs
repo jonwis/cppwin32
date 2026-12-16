@@ -68,6 +68,9 @@ namespace Fixture
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern void Opaque(Frame* value);
 
+        [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
+        public static extern uint Frame_t();
+
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern void ByValue(Frame value);
     }

@@ -56,9 +56,9 @@ The selected projection supports Windows x64, named exports, scalar and enum ABI
 
 ### Use selected imports from C99
 
-Pass `-C99` to `New-ImportLibraries.ps1` or `-c99` with `cppwin32.exe -imports`. The `win32\imports.h` header declares x64 imports with C linkage and exposes the selected names in the global namespace. The generator rejects collisions among API names, eager export names, presence probes, and opaque tags. Use a fresh output directory for each projection.
+Pass `-C99` to `New-ImportLibraries.ps1` or `-c99` with `cppwin32.exe -imports`. The `win32\imports.h` header declares x64 imports with C linkage and exposes the selected names in the global namespace. The generator rejects collisions among API names, eager export names, presence probes, and opaque type names. Use a fresh output directory for each projection.
 
-The header uses `<stdint.h>` for fixed-width scalars and enum underliers, `uint16_t` for UTF-16 code units, and `intptr_t` or `uintptr_t` for pointer-sized integers. Pass UTF-16 buffers as `uint16_t` arrays. Struct pointers use forward-declared `struct cppwin32_type_<Name>` tags with leading underscores removed from the metadata name. The header covers the ABI of the selected signatures; it does not supply SDK struct layouts, constants, or macros. Include it without the corresponding SDK declarations.
+The header uses `<stdint.h>` for fixed-width scalars and enum underliers, `uint16_t` for UTF-16 code units, and `intptr_t` or `uintptr_t` for pointer-sized integers. Pass UTF-16 buffers as `uint16_t` arrays. Opaque structs use a `<Name>_t` typedef and matching struct tag, with leading underscores removed from the metadata name. The header covers the ABI of the selected signatures; it does not supply SDK struct layouts, constants, or macros. Include it without the corresponding SDK declarations.
 
 `-DirectCoff` and `-Delay` work with either header. Optional APIs retain `Is<Name>Present()` and their configured fallback behavior. The script compiles the private delay stubs as C++17 with the compiler's standard headers; consumer code does not need `windows.h`.
 

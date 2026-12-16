@@ -66,9 +66,12 @@ void probe_entry(void)
 
 typedef int32_t (__stdcall* close_signature)(void*);
 typedef void* (__stdcall* create_signature)(const uint16_t*, uint32_t, uint32_t, uint32_t,
-    struct cppwin32_type_CREATEFILE2_EXTENDED_PARAMETERS*);
+    CREATEFILE2_EXTENDED_PARAMETERS_t*);
+typedef void* (__stdcall* create_tag_signature)(const uint16_t*, uint32_t, uint32_t, uint32_t,
+    struct CREATEFILE2_EXTENDED_PARAMETERS_t*);
 typedef char check_close[sizeof(1 ? &CloseHandle : (close_signature)0) ? 1 : -1];
 typedef char check_create[sizeof(1 ? &CreateFile2 : (create_signature)0) ? 1 : -1];
+typedef char check_create_tag[sizeof(1 ? &CreateFile2 : (create_tag_signature)0) ? 1 : -1];
 
 void probe_entry(void)
 {

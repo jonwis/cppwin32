@@ -7,6 +7,7 @@
 #include "type_writers.h"
 #include "code_writers.h"
 #include "file_writers.h"
+#include "import_c99_writers.h"
 #include "import_writers.h"
 #include <unordered_set>
 
@@ -181,8 +182,17 @@ Where <spec> is one or more of:
                     throw_invalid("-imports requires one -input metadata file, an export list, and -output; -delay takes a file");
                 }
                 cache c{ args.value("input") };
-                generate_imports(c, args.value("imports"), args.value("delay"), args.value("output"),
-                    args.exists("coff"), args.exists("c99"));
+                auto const selected = select_imports(c, args.value("imports"), args.value("delay"));
+                auto const output = args.value("output");
+                auto const direct_coff = args.exists("coff");
+                if (args.exists("c99"))
+                {
+                    write_c99_imports(selected, output, direct_coff);
+                }
+                else
+                {
+                    write_cpp_imports(selected, output, direct_coff);
+                }
                 return 0;
             }
             if (args.exists("delay"))
