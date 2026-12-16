@@ -39,7 +39,7 @@ namespace cppwin32
         { "delay", 0, 1, "<file>", "Lazily resolve a subset of the named imports" },
         { "coff", 0, 0, {}, "Emit COFF import libraries directly instead of .def files" },
         { "c99", 0, 0, {}, "Emit a C99 header for the selected x64 imports" },
-        { "type-closure", 0, 0, {}, "Emit reachable ABI types and enum constants for selected C99 imports" },
+        { "type-closure", 0, 0, {}, "Emit reachable ABI types and enum constants for selected C++ or C99 imports" },
     };
 
 
@@ -174,9 +174,9 @@ Where <spec> is one or more of:
                 throw usage_exception{};
             }
 
-            if (args.exists("type-closure") && (!args.exists("c99") || !args.exists("imports")))
+            if (args.exists("type-closure") && !args.exists("imports"))
             {
-                throw_invalid("-type-closure requires -c99 and -imports");
+                throw_invalid("-type-closure requires -imports");
             }
             if (args.exists("imports"))
             {
@@ -196,7 +196,7 @@ Where <spec> is one or more of:
                 }
                 else
                 {
-                    write_cpp_imports(selected, output, direct_coff);
+                    write_cpp_imports(selected, output, direct_coff, args.exists("type-closure"));
                 }
                 return 0;
             }

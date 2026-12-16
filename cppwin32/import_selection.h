@@ -617,7 +617,7 @@ namespace cppwin32
     }
 
     static void write_import_fallback(writer& stubs, delay_policy const& policy,
-        std::string_view arg_prefix, std::string_view invalid_handle_bits)
+        std::string_view arg_prefix, std::string_view invalid_handle_bits, std::string_view enum_result = {})
     {
         if (policy.fallback == import_fallback::fail_fast)
         {
@@ -629,13 +629,24 @@ namespace cppwin32
             auto const arg = std::string{ arg_prefix } + std::to_string(index);
             stubs.write("        if (%) { *% = {}; }\n", arg, arg);
         }
+        auto const write_scalar_return = [&](std::string_view value)
+        {
+            if (enum_result.empty())
+            {
+                stubs.write("        return %;\n", value);
+            }
+            else
+            {
+                stubs.write("        return static_cast<%>(%);\n", enum_result, value);
+            }
+        };
         switch (policy.fallback)
         {
         case import_fallback::hresult:
-            stubs.write("        return win32_imports::not_implemented_hresult;\n");
+            write_scalar_return("win32_imports::not_implemented_hresult");
             return;
         case import_fallback::win32_error:
-            stubs.write("        return win32_imports::call_not_implemented;\n");
+            write_scalar_return("win32_imports::call_not_implemented");
             return;
         default:
             stubs.write("        win32_imports::set_not_implemented_error();\n");
@@ -644,7 +655,7 @@ namespace cppwin32
         switch (policy.fallback)
         {
         case import_fallback::win32_bool:
-            stubs.write("        return 0;\n");
+            write_scalar_return("0");
             return;
         case import_fallback::win32_null:
             stubs.write("        return nullptr;\n");

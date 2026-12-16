@@ -227,7 +227,7 @@ if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch '-c99 requires -impor
     throw "Expected -c99 without -imports to be rejected: $result"
 }
 $result = & $Generator -type-closure 2>&1
-if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch '-type-closure requires -c99 and -imports') {
-    throw "Expected -type-closure without -c99 and -imports to be rejected: $result"
+if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch '-type-closure requires -imports') {
+    throw "Expected -type-closure without -imports to be rejected: $result"
 }
 Write-Output 'Verified C99 name collisions, unsupported signatures and layouts, and unmatched export selectors.'

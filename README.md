@@ -54,6 +54,8 @@ After the convention, list the space-separated, one-based indices of any outputs
 
 The selected projection supports Windows x64, named exports, scalar and enum ABI types, simple native typedefs, and pointers to opaque structs. It rejects unsupported or ambiguous signatures and ordinal imports. The legacy namespace headers remain a separate projection.
 
+Pass `-TypeClosure` to `New-ImportLibraries.ps1` or `-type-closure` with `cppwin32.exe -imports` to include reachable C++ struct definitions and scoped enums in their WinMD namespaces. For `Windows.Win32.Storage.FileSystem.FindFirstFile*`, use `win32::Windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW` and pass `FINDEX_INFO_LEVELS::FindExInfoBasic`, `FINDEX_SEARCH_OPS::FindExSearchNameMatch`, and `FIND_FIRST_EX_FLAGS::FIND_FIRST_EX_LARGE_FETCH` from that namespace to `FindFirstFileExW`. The closure includes nested types such as `win32::Windows::Win32::Foundation::FILETIME`. Enum underliers stay fixed, and flag enums support bitwise operators. The switch works with eager and delay-loaded imports.
+
 ### Use selected imports from C99
 
 Pass `-C99` to `New-ImportLibraries.ps1` or `-c99` with `cppwin32.exe -imports`. The `win32\imports.h` header declares x64 imports with C linkage and exposes the selected names in the global namespace. The generator rejects collisions among API names, eager export names, presence probes, and opaque type names. Use a fresh output directory for each projection.

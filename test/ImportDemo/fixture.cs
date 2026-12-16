@@ -5,6 +5,7 @@ namespace Fixture
     public enum SignedWidth : short { Zero }
     public enum UnsignedWidth : uint { Zero }
     public enum PackedKind : byte { PackedActive = 0xff }
+    public enum EnumResult : int { Unavailable }
 
     public struct Frame { public int Value; }
 
@@ -50,6 +51,9 @@ namespace Fixture
 
         [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
         public static extern int MissingBool([Out] int* value);
+
+        [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
+        public static extern EnumResult MissingEnum([Out] int* value);
 
         [DllImport("kernel32.dll", EntryPoint = "Cppwin32UnexpectedExport", ExactSpelling = true)]
         public static extern void* MissingPointer();
