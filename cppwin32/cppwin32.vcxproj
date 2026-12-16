@@ -152,6 +152,7 @@
       <DeploymentContent Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</DeploymentContent>
     </ClInclude>
     <ClInclude Include="cmd_reader.h" />
+    <ClInclude Include="coff_import_library.h" />
     <ClInclude Include="code_writers.h" />
     <ClInclude Include="file_writers.h" />
     <ClInclude Include="helpers.h" />

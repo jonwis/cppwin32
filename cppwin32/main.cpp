@@ -36,6 +36,7 @@ namespace cppwin32
         { "brackets", 0, 0 }, // Use angle brackets for #includes (defaults to quotes)
         { "imports", 0, 1, "<file>", "Project named x64 imports from one metadata file" },
         { "delay", 0, 1, "<file>", "Lazily resolve a subset of the named imports" },
+        { "coff", 0, 0, {}, "Emit COFF import libraries directly instead of .def files" },
     };
 
 
@@ -179,12 +180,16 @@ Where <spec> is one or more of:
                     throw_invalid("-imports requires one -input metadata file, an export list, and -output; -delay takes a file");
                 }
                 cache c{ args.value("input") };
-                generate_imports(c, args.value("imports"), args.value("delay"), args.value("output"));
+                generate_imports(c, args.value("imports"), args.value("delay"), args.value("output"), args.exists("coff"));
                 return 0;
             }
             if (args.exists("delay"))
             {
                 throw_invalid("-delay requires -imports");
+            }
+            if (args.exists("coff"))
+            {
+                throw_invalid("-coff requires -imports");
             }
 
             process_args(args);

@@ -9,3 +9,4 @@ Fixture.MissingHandle
 Fixture.ProcessId
 Fixture.Scale
 Fixture.SetLastError
+Fixture.WakeByAddressSingle

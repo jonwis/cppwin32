@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$Output,
     [string]$LlvmTools,
     [string]$Packages,
-    [switch]$VerifyFailurePaths
+    [switch]$VerifyFailurePaths,
+    [switch]$DirectCoff
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +16,10 @@ function Invoke-Tool([string]$Tool, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) {
         throw "$Tool exited with code $LASTEXITCODE"
     }
+}
+
+function Get-PeImports([string]$File) {
+    Invoke-Tool (Join-Path $VcTools 'dumpbin.exe') @('/nologo', '/imports', $File)
 }
 
 $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
@@ -45,7 +50,7 @@ if ($LlvmTools) {
 $imports = Join-Path $outputPath 'imports'
 $generatorScript = Join-Path $PSScriptRoot '..\..\cppwin32\New-ImportLibraries.ps1'
 & $generatorScript -Generator $Generator -Metadata $metadata -Exports "$PSScriptRoot\exports.txt" `
-    -Delay "$PSScriptRoot\delay.txt" -Output $imports -Compiler $compiler -Librarian $librarian
+    -Delay "$PSScriptRoot\delay.txt" -Output $imports -Compiler $compiler -Librarian $librarian -DirectCoff:$DirectCoff
 
 $obj = Join-Path $outputPath 'demo.obj'
 $res = Join-Path $outputPath 'demo.res'
@@ -58,10 +63,7 @@ Invoke-Tool $linker (@('/nologo', '/machine:x64', '/nodefaultlib', '/entry:demo_
     '/opt:ref', "/out:$exe", $obj, $res) + $libraries)
 
 Invoke-Tool $exe @()
-$actual = & (Join-Path $VcTools 'dumpbin.exe') /nologo /imports $exe
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not inspect the demo imports'
-}
+$actual = Get-PeImports $exe
 $actualEntries = @($actual | ForEach-Object {
     if ($_ -match '^\s+[0-9A-Fa-f]+\s+([A-Za-z_][A-Za-z_0-9]*)\s*$') { $Matches[1] }
 })
@@ -75,6 +77,61 @@ if (@(Compare-Object $actualEntries $expectedEntries -CaseSensitive).Count -ne 0
 }
 Write-Output "Built and ran $exe using only generated Win32 imports."
 
+if ($DirectCoff) {
+    $eagerImports = Join-Path $outputPath 'eager-imports'
+    $repeatImports = Join-Path $outputPath 'repeat-imports'
+    $exports = "$PSScriptRoot\exports.txt"
+    $reversedExports = Join-Path $outputPath 'reversed-exports.txt'
+    $names = Get-Content -LiteralPath $exports
+    [Array]::Reverse($names)
+    Set-Content -LiteralPath $reversedExports -Value $names
+    foreach ($run in @(@{ Exports = $exports; Output = $eagerImports },
+            @{ Exports = $reversedExports; Output = $repeatImports })) {
+        & $generatorScript @run -Generator $Generator -Metadata $metadata -DirectCoff `
+            -Compiler 'unused-compiler.exe' -Librarian 'unused-librarian.exe'
+        if (Get-ChildItem -LiteralPath $run.Output -File | Where-Object Extension -ne '.lib') {
+            throw "Direct COFF generation emitted an intermediate file in $($run.Output)"
+        }
+    }
+    $kernel = Join-Path $eagerImports 'kernel32.dll.lib'
+    $user = Join-Path $eagerImports 'user32.dll.lib'
+    foreach ($library in @($kernel, $user)) {
+        $repeat = Join-Path $repeatImports (Split-Path -Leaf $library)
+        if ((Get-FileHash -LiteralPath $library).Hash -ne (Get-FileHash -LiteralPath $repeat).Hash) {
+            throw "Direct COFF generation was not deterministic for $library"
+        }
+    }
+
+    $probe = "$PSScriptRoot\coff.cpp"
+    $eagerExe = Join-Path $outputPath 'coff-eager.exe'
+    $eagerObj = Join-Path $outputPath 'coff-eager.obj'
+    Invoke-Tool $compiler ($compileArgs + @("/I$eagerImports", "/Fo$eagerObj", $probe))
+    Invoke-Tool $linker @('/nologo', '/machine:x64', '/nodefaultlib', '/entry:probe_entry', '/subsystem:console',
+        '/wx', "/out:$eagerExe", $eagerObj, $kernel, $user)
+    Invoke-Tool $eagerExe @()
+    $eagerPe = (Get-PeImports $eagerExe) -join "`n"
+    if ($eagerPe -match 'delay load imports' -or
+        $eagerPe -notmatch '(?m)^\s+kernel32\.dll\s*\n(?:[^\n]+\n)*?\s+[0-9A-Fa-f]+\s+ExitProcess\s*$' -or
+        $eagerPe -notmatch '(?m)^\s+user32\.dll\s*\n(?:[^\n]+\n)*?\s+[0-9A-Fa-f]+\s+GetDpiForSystem\s*$') {
+        throw "Unexpected eager PE imports:`n$eagerPe"
+    }
+
+    if (!$LlvmTools) {
+        $delayExe = Join-Path $outputPath 'coff-native-delay.exe'
+        $delayObj = Join-Path $outputPath 'coff-native-delay.obj'
+        Invoke-Tool $compiler @('/nologo', '/std:c++17', '/O2', '/W4', '/WX', '/DCPPWIN32_NATIVE_DELAY',
+            "/I$eagerImports", "/Fo$delayObj", $probe, '/link', '/machine:x64', '/wx', '/nodefaultlib:user32.lib',
+            '/delayload:user32.dll', "/out:$delayExe", $user, 'delayimp.lib')
+        Invoke-Tool $delayExe @()
+        $delayPe = (Get-PeImports $delayExe) -join "`n"
+        if ($delayPe -notmatch '(?m)^\s*Section contains the following delay load imports:\s*\n\s+user32\.dll\s*$' -or
+            $delayPe -notmatch '(?m)^\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+GetDpiForSystem\s*$' -or
+            [regex]::Matches($delayPe, '(?im)^\s+user32\.dll\s*$').Count -ne 1) {
+            throw "Unexpected native delay PE imports:`n$delayPe"
+        }
+    }
+}
+
 if ($VerifyFailurePaths) {
     $fixture = Join-Path $outputPath 'fixture'
     New-Item -ItemType Directory -Path $fixture | Out-Null
@@ -82,7 +139,8 @@ if ($VerifyFailurePaths) {
     $fixtureImports = Join-Path $fixture 'imports'
     Add-Type -Path "$PSScriptRoot\fixture.cs" -OutputAssembly $fixtureMetadata -CompilerOptions '/unsafe'
     & $generatorScript -Generator $Generator -Metadata $fixtureMetadata -Exports "$PSScriptRoot\fixture-exports.txt" `
-        -Delay "$PSScriptRoot\fixture-delay.txt" -Output $fixtureImports -Compiler $compiler -Librarian $librarian
+        -Delay "$PSScriptRoot\fixture-delay.txt" -Output $fixtureImports -Compiler $compiler -Librarian $librarian `
+        -DirectCoff:$DirectCoff
 
     $decoy = Join-Path $fixture 'cppwin32-delay-fixture-e52f0a.dll'
     $decoyObj = Join-Path $fixture 'decoy.obj'
@@ -95,7 +153,7 @@ if ($VerifyFailurePaths) {
     $fixtureLibraries = @(Get-ChildItem -LiteralPath $fixtureImports -Filter '*.lib' -File | Select-Object -ExpandProperty FullName)
     Invoke-Tool $compiler ($compileArgs + @("/I$fixtureImports", "/Fo$fixtureObj", $source))
     Invoke-Tool $linker (@('/nologo', '/machine:x64', '/nodefaultlib', '/entry:fixture_entry',
-        '/subsystem:console', '/opt:ref', "/out:$fixtureExe", $fixtureObj) + $fixtureLibraries)
+        '/subsystem:console', '/opt:ref', '/include:WakeByAddressSingle', "/out:$fixtureExe", $fixtureObj) + $fixtureLibraries)
     Invoke-Tool $fixtureExe @()
     $invalidDelay = Join-Path $fixture 'invalid-delay.txt'
     $invalidImports = Join-Path $fixture 'invalid-imports'
