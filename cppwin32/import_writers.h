@@ -31,8 +31,9 @@ namespace cppwin32
         constexpr std::string_view arg_prefix = "arg";
         std::set<std::pair<std::string_view, std::string>> public_names;
         std::set<std::pair<std::string_view, std::string_view>> opaque_types;
-        auto render_type = [&](import_type const& type)
+        auto render_type = [&](import_parameter const& param)
         {
+            auto const& type = param.type;
             if (!type.opaque)
             {
                 return std::string{ cpp_import_primitive(type.element) };

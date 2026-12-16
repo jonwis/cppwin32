@@ -66,6 +66,90 @@ namespace cppwin32
         }
     }
 
+    static std::string c99_type_name(TypeDef type, std::string_view owner)
+    {
+        auto const original = type.TypeName();
+        auto const start = original.find_first_not_of('_');
+        if (start == original.npos)
+        {
+            throw_invalid("Unsupported C99 type name: ", original, " in ", owner);
+        }
+        return std::string{ original.substr(start) };
+    }
+
+    static bool is_c99_enum_integer(ElementType element)
+    {
+        return element >= ElementType::I1 && element <= ElementType::U8;
+    }
+
+    static TypeDef c99_associated_enum(CustomAttribute attribute, TypeDef context, std::string_view owner)
+    {
+        auto const args = attribute.Value();
+        auto const& fixed = args.FixedArgs();
+        auto const element = fixed.size() == 1 ? std::get_if<ElemSig>(&fixed.front().value) : nullptr;
+        auto const name = element ? std::get_if<std::string_view>(&element->value) : nullptr;
+        if (!name || !import_namespace(*name))
+        {
+            throw_invalid("Invalid C99 enum association in ", owner);
+        }
+
+        auto const& cache = context.get_database().get_cache();
+        TypeDef result;
+        if (name->find('.') != name->npos)
+        {
+            result = cache.find(*name);
+        }
+        else
+        {
+            result = cache.find(context.TypeNamespace(), *name);
+            if (!result)
+            {
+                for (auto const& [ns, members] : cache.namespaces())
+                {
+                    if (auto match = cache.find(ns, *name); match && match.is_enum())
+                    {
+                        if (result)
+                        {
+                            throw_invalid("Ambiguous C99 enum association: ", *name, " in ", owner);
+                        }
+                        result = match;
+                    }
+                }
+            }
+        }
+        if (!result || !result.is_enum() || is_nested(result) ||
+            !supports_x64(get_attribute(result, import_metadata_namespace, "SupportedArchitectureAttribute")))
+        {
+            throw_invalid("Unsupported C99 enum association: ", *name, " in ", owner);
+        }
+        return result;
+    }
+
+    static std::string c99_enum_literal(Constant value)
+    {
+        return std::visit([](auto const& number) -> std::string
+        {
+            using T = std::decay_t<decltype(number)>;
+            if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool> && !std::is_same_v<T, char16_t>)
+            {
+                if constexpr (std::is_unsigned_v<T>)
+                {
+                    return std::to_string(number) + "ULL";
+                }
+                else
+                {
+                    auto const signed_value = static_cast<int64_t>(number);
+                    if (signed_value == (std::numeric_limits<int64_t>::min)())
+                    {
+                        return "(-9223372036854775807LL - 1)";
+                    }
+                    return std::to_string(signed_value) + "LL";
+                }
+            }
+            throw_invalid("Expected an integral C99 enum constant");
+        }, value.Value());
+    }
+
     struct c99_import_types
     {
         struct member
@@ -87,25 +171,82 @@ namespace cppwin32
             definition_state state{};
         };
 
+        struct enum_constant
+        {
+            std::string_view alias;
+            std::string literal;
+        };
+
         std::set<std::string>& names;
+        bool type_closure;
         std::map<std::string, structure, std::less<>> structures;
+        std::map<std::string, TypeDef, std::less<>> enums;
+        std::map<std::string_view, enum_constant> constants;
         std::vector<std::string_view> pending;
         bool uses_wchar{};
 
-        std::string base_name(import_type const& type, std::string_view owner)
+        std::string const& add_enum(TypeDef type, ElementType underlying, std::string_view owner)
+        {
+            auto const alias = c99_type_name(type, owner);
+            auto const [entry, inserted] = enums.try_emplace(alias, type);
+            if (!inserted)
+            {
+                if (entry->second != type)
+                {
+                    throw_invalid("C99 enum type collision: ", alias, " in ", owner);
+                }
+                return entry->first;
+            }
+            claim_c99_name(names, alias, owner);
+            for (auto field : type.FieldList())
+            {
+                if (!field.Flags().Literal())
+                {
+                    continue;
+                }
+                auto const name = field.Name();
+                auto const value = field.Constant();
+                if (!field.Flags().Static() || !value || static_cast<ElementType>(value.Type()) != underlying)
+                {
+                    throw_invalid("Unsupported C99 enum constant: ", alias, ".", name);
+                }
+                claim_c99_name(names, name, alias);
+                constants.emplace(name, enum_constant{ entry->first, c99_enum_literal(value) });
+            }
+            return entry->first;
+        }
+
+        std::string base_name(import_type const& type, std::string_view owner, TypeDef context,
+            CustomAttribute association = {})
         {
             if (!type.opaque)
             {
+                if (type_closure && is_c99_enum_integer(type.element))
+                {
+                    if (type.enumeration)
+                    {
+                        return add_enum(type.enumeration, type.element, owner);
+                    }
+                    if (association)
+                    {
+                        auto const enumeration = c99_associated_enum(association, context, owner);
+                        auto const underlying = enumeration.get_enum_definition().m_underlying_type;
+                        if (is_c99_enum_integer(underlying) &&
+                            (static_cast<unsigned>(underlying) ^ static_cast<unsigned>(type.element)) <= 1)
+                        {
+                            // An association can supply symbols without changing the ABI type's signedness.
+                            auto const& alias = add_enum(enumeration, underlying, owner);
+                            if (underlying == type.element)
+                            {
+                                return alias;
+                            }
+                        }
+                    }
+                }
                 uses_wchar |= type.element == ElementType::Char;
                 return std::string{ type.narrow_character ? "char" : c99_import_primitive(type.element) };
             }
-            auto const original = type.opaque.TypeName();
-            auto const start = original.find_first_not_of('_');
-            if (start == original.npos)
-            {
-                throw_invalid("Unsupported C99 opaque type name: ", original, " in ", owner);
-            }
-            auto const alias = std::string{ original.substr(start) };
+            auto const alias = c99_type_name(type.opaque, owner);
             auto const [tag, inserted] = structures.try_emplace(alias, structure{ type.opaque, 8, {}, {} });
             if (inserted)
             {
@@ -181,7 +322,8 @@ namespace cppwin32
                     {
                         throw_invalid("Structure field cannot have type void");
                     }
-                    item.members.push_back({ name, base_name(abi, qualified), abi.pointers, count,
+                    auto const association = get_attribute(field, import_metadata_namespace, "AssociatedEnumAttribute");
+                    item.members.push_back({ name, base_name(abi, owner, type, association), abi.pointers, count,
                         abi.opaque && abi.pointers == 0 });
                 }
                 catch (std::invalid_argument const& e)
@@ -216,9 +358,9 @@ namespace cppwin32
             projection.write("#pragma pack(push, %)\nstruct %\n{\n", static_cast<uint32_t>(item.pack), name);
             for (auto const& field : item.members)
             {
-                if (structures.count(field.name))
+                if (structures.count(field.name) || enums.count(field.name) || constants.count(field.name))
                 {
-                    throw_invalid("C99 structure field collides with a type: ", name, ".", field.name);
+                    throw_invalid("C99 structure field collides with a type or constant: ", name, ".", field.name);
                 }
                 projection.write("    %% %", field.base, std::string(field.pointers, '*'), field.name);
                 if (field.count)
@@ -239,14 +381,18 @@ namespace cppwin32
             }
         }
 
-        void write(writer& projection, bool recursive)
+        void write(writer& projection)
         {
+            for (auto const& [name, type] : enums)
+            {
+                projection.write("typedef % %;\n", c99_import_primitive(type.get_enum_definition().m_underlying_type), name);
+            }
             for (auto const& [name, type] : structures)
             {
                 projection.write("typedef struct % %;\n", name, name);
             }
             projection.write("\n");
-            if (recursive)
+            if (type_closure)
             {
                 for (auto& [name, item] : structures)
                 {
@@ -254,14 +400,22 @@ namespace cppwin32
                 }
             }
         }
+
+        void write_constants(writer& projection) const
+        {
+            for (auto const& [name, constant] : constants)
+            {
+                projection.write("#define % ((%) %)\n", name, constant.alias, constant.literal);
+            }
+        }
     };
 
     static void write_c99_imports(import_selection const& selection, std::filesystem::path const& output,
-        bool direct_coff, bool recursive_types)
+        bool direct_coff, bool type_closure)
     {
         constexpr std::string_view arg_prefix = "cppwin32_arg";
         std::set<std::string> names{ selection.bootstrap.begin(), selection.bootstrap.end() };
-        c99_import_types types{ names, {}, {}, false };
+        c99_import_types types{ names, type_closure, {}, {}, {}, {}, false };
         writer header, stubs;
         for (auto const& [qualified, item] : selection.declarations)
         {
@@ -280,10 +434,12 @@ namespace cppwin32
                 claim_c99_name(names, "Is" + std::string{ name } + "Present", qualified);
             }
             std::set<std::string> signature_types;
-            auto const render_type = [&](import_type const& type)
+            auto const render_type = [&](import_parameter const& param)
             {
-                auto base = types.base_name(type, qualified);
-                if (type.opaque)
+                auto const association = type_closure && param.metadata ?
+                    get_attribute(param.metadata, import_metadata_namespace, "AssociatedEnumAttribute") : CustomAttribute{};
+                auto base = types.base_name(param.type, qualified, method.Parent(), association);
+                if (param.type.opaque || types.enums.count(base))
                 {
                     signature_types.insert(base);
                 }
@@ -339,7 +495,7 @@ extern "C" % __stdcall %(%)
             }
         }
 
-        if (recursive_types)
+        if (type_closure)
         {
             types.collect_definitions();
         }
@@ -361,9 +517,10 @@ extern "C" {
 #endif
 
 )");
-        types.write(projection, recursive_types);
+        types.write(projection);
         projection.write(header.flush_to_string());
         projection.write("#ifdef __cplusplus\n}\n#endif\n");
+        types.write_constants(projection);
         save_import_projection(selection, projection, stubs, output, direct_coff);
     }
 }

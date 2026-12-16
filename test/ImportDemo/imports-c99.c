@@ -24,6 +24,13 @@ typedef char check_find_a[sizeof(WIN32_FIND_DATAA) == 320 &&
     offsetof(WIN32_FIND_DATAA, cFileName) == 44 &&
     offsetof(WIN32_FIND_DATAA, cAlternateFileName) == 304 &&
     sizeof(((WIN32_FIND_DATAA*)0)->cFileName[0]) == 1 ? 1 : -1];
+typedef char check_find_enums[sizeof(FINDEX_INFO_LEVELS) == 4 && sizeof(FINDEX_SEARCH_OPS) == 4 &&
+    sizeof(FIND_FIRST_EX_FLAGS) == 4 && FindExInfoBasic == 1 && FindExSearchNameMatch == 0 &&
+    FIND_FIRST_EX_LARGE_FETCH == 2 ? 1 : -1];
+typedef char check_enum_flags[sizeof(FILE_FLAGS_AND_ATTRIBUTES) == 4 &&
+    (FILE_FLAGS_AND_ATTRIBUTES)-1 > 0 &&
+    (FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OVERLAPPED) == UINT32_C(0xc0000000) ? 1 : -1];
+typedef char check_associated_enum[COINIT_APARTMENTTHREADED == 2 ? 1 : -1];
 typedef int32_t (__stdcall* key_state_signature)(uint8_t*);
 typedef char check_key_state[sizeof(1 ? &GetKeyboardState : (key_state_signature)0) ? 1 : -1];
 
@@ -34,10 +41,12 @@ void probe_entry(void)
     static uint16_t character_type;
     void* wide_search = FindFirstFileW(L"*", &wide);
     void* narrow_search = FindFirstFileA("*", &narrow);
+    void* ex_search = FindFirstFileExW(L"*", FindExInfoBasic, &wide, FindExSearchNameMatch, 0, FIND_FIRST_EX_LARGE_FETCH);
     if (wide_search == (void*)UINTPTR_MAX || narrow_search == (void*)UINTPTR_MAX ||
+        ex_search == (void*)UINTPTR_MAX ||
         !wide.cFileName[0] || !narrow.cFileName[0] ||
         !GetStringTypeW(1, L"A", 1, &character_type) || !(character_type & 1u) ||
-        !FindClose(wide_search) || !FindClose(narrow_search))
+        !FindClose(wide_search) || !FindClose(narrow_search) || !FindClose(ex_search))
     {
         ExitProcess(1);
     }
@@ -48,15 +57,17 @@ void probe_entry(void)
 
 typedef char check_pack[sizeof(Packed) == 13 && offsetof(Packed, Value) == 1 &&
     offsetof(Packed, Next) == 5 && sizeof(Link_t) == 8 ? 1 : -1];
+typedef char check_packed_enum[sizeof(PackedKind) == 1 && PackedActive == UINT8_MAX ? 1 : -1];
 
 void probe_entry(void)
 {
     static Packed item;
     static struct Link_t link;
+    item.Kind = PackedActive;
     item.Next = &link;
     link.Previous = &item;
     item.Next->Previous->Value.Value = 7;
-    ExitProcess(item.Value.Value == 7 ? 0 : 1);
+    ExitProcess(item.Kind == PackedActive && item.Value.Value == 7 ? 0 : 1);
 }
 
 #elif defined(CPPWIN32_NATIVE_DELAY)

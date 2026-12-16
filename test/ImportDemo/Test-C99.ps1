@@ -37,7 +37,7 @@ function Test-Probe([string]$Name, [string]$Imports, [string]$Definition, [strin
     $exe = Join-Path $outputPath "$Name.exe"
     if ($LlvmTools) {
         $args = @('--target=x86_64-pc-windows-msvc', '-std=c99', '-pedantic-errors', '-Wall', '-Wextra',
-            '-Werror', '-Wstrict-prototypes', '-O2', '-c', '-I', $Imports, '-o', $obj, $probe)
+            '-Werror', '-Wstrict-prototypes', '-fshort-enums', '-O2', '-c', '-I', $Imports, '-o', $obj, $probe)
         if ($Definition) { $args += "-D$Definition" }
     } else {
         $args = @('/nologo', '/TC', '/std:c11', '/W4', '/WX', '/O2', '/Zl', '/c', "/I$Imports", "/Fo$obj", $probe)
@@ -86,6 +86,7 @@ Test-Probe 'optional' $optional 'CPPWIN32_OPTIONAL' ($runtimeImports + @(
 $findExports = Join-Path $outputPath 'find-exports.txt'
 Set-Content -LiteralPath $findExports -Value 'Windows.Win32.Storage.FileSystem.FindFirstFile*',
     'Windows.Win32.Storage.FileSystem.FindFirstFileW', 'Windows.Win32.Storage.FileSystem.FindClose',
+    'Windows.Win32.Storage.FileSystem.CreateFileW', 'Windows.Win32.System.Com.CoInitializeEx',
     'Windows.Win32.Globalization.GetStringTypeW',
     'Windows.Win32.System.Environment.GetEnvironmentVariableA',
     'Windows.Win32.UI.Input.KeyboardAndMouse.GetKeyboardState',
@@ -93,7 +94,7 @@ Set-Content -LiteralPath $findExports -Value 'Windows.Win32.Storage.FileSystem.F
 $findRecursive = Join-Path $outputPath 'find-recursive'
 $findOpaque = Join-Path $outputPath 'find-opaque'
 $findSelection = @{ Generator = $Generator; Metadata = $Metadata; Exports = $findExports; C99 = $true; DirectCoff = $true }
-& $generatorScript @findSelection -Output $findRecursive -RecursiveTypes
+& $generatorScript @findSelection -Output $findRecursive -TypeClosure
 & $generatorScript @findSelection -Output $findOpaque
 $findHeader = Get-Content -LiteralPath "$findRecursive\win32\imports.h" -Raw
 $opaqueHeader = Get-Content -LiteralPath "$findOpaque\win32\imports.h" -Raw
@@ -107,6 +108,9 @@ if ($variants.Count -ne $expectedVariants.Count -or
     $findHeader -cnotmatch 'FindFirstFileA\(const char\* lpFileName, WIN32_FIND_DATAA\* lpFindFileData\);' -or
     $findHeader -cnotmatch 'FindFirstFileW\(const wchar_t\* lpFileName, WIN32_FIND_DATAW\* lpFindFileData\);' -or
     $findHeader -cnotmatch 'FindFirstFileNameW\([^;]*, wchar_t\* LinkName\);' -or
+    $findHeader -cnotmatch 'FindFirstFileExW\([^,]*, FINDEX_INFO_LEVELS fInfoLevelId, void\* lpFindFileData, FINDEX_SEARCH_OPS fSearchOp, void\* lpSearchFilter, FIND_FIRST_EX_FLAGS dwAdditionalFlags\);' -or
+    $findHeader -cnotmatch 'FindFirstFileExFromAppW\([^;]*, uint32_t dwAdditionalFlags\);' -or
+    $findHeader -cnotmatch 'CoInitializeEx\([^,]*, uint32_t dwCoInit\);' -or
     $findHeader -cnotmatch 'GetStringTypeW\([^,]*, const wchar_t\* lpSrcStr, int32_t cchSrc, uint16_t\* lpCharType\);' -or
     $findHeader -cnotmatch 'GetEnvironmentVariableA\(const char\* lpName, char\* lpBuffer, uint32_t nSize\);' -or
     $findHeader -cnotmatch 'GetKeyboardState\(uint8_t\* lpKeyState\);' -or
@@ -114,12 +118,23 @@ if ($variants.Count -ne $expectedVariants.Count -or
     $findHeader -cnotmatch '(?m)^    char cFileName\[260\];\s+char cAlternateFileName\[14\];' -or
     $opaqueHeader -cnotmatch 'typedef struct WIN32_FIND_DATAW WIN32_FIND_DATAW;' -or
     $opaqueHeader -cmatch 'struct WIN32_FIND_DATAW\s*\{' -or $opaqueHeader -cmatch '\bFILETIME\b' -or
+    $opaqueHeader -cnotmatch 'FindFirstFileExW\([^,]*, int32_t fInfoLevelId, void\* lpFindFileData, int32_t fSearchOp,' -or
+    $opaqueHeader -cmatch '\b(?:FINDEX_INFO_LEVELS|FINDEX_SEARCH_OPS|FIND_FIRST_EX_FLAGS|FindExInfoBasic|FIND_FIRST_EX_LARGE_FETCH)\b' -or
     "$findHeader`n$opaqueHeader" -cmatch '\b(?:WIN32_FIND_DATA[AW]|FILETIME)_t\b') {
     throw 'Unexpected wildcard matches, text or numeric types, parameter names, or structure declarations.'
 }
 Test-Probe 'find-recursive' $findRecursive 'CPPWIN32_RECURSIVE' @(
-    'kernel32.dll!FindFirstFileA', 'kernel32.dll!FindFirstFileW', 'kernel32.dll!FindClose',
+    'kernel32.dll!FindFirstFileA', 'kernel32.dll!FindFirstFileW', 'kernel32.dll!FindFirstFileExW', 'kernel32.dll!FindClose',
     'kernel32.dll!GetStringTypeW', 'kernel32.dll!ExitProcess')
+
+$findDelay = Join-Path $outputPath 'find-delay.txt'
+$findOptional = Join-Path $outputPath 'find-optional'
+Set-Content -LiteralPath $findDelay -Value 'Windows.Win32.Storage.FileSystem.FindFirstFileExW'
+& $generatorScript @findSelection -Output $findOptional -TypeClosure -Delay $findDelay `
+    -Compiler $stubCompiler -Librarian $librarian
+Test-Probe 'find-optional' $findOptional 'CPPWIN32_RECURSIVE' ($runtimeImports + @(
+    'kernel32.dll!FindFirstFileA', 'kernel32.dll!FindFirstFileW', 'kernel32.dll!FindClose',
+    'kernel32.dll!GetStringTypeW', 'kernel32.dll!ExitProcess'))
 
 $nextExports = Join-Path $outputPath 'next-exports.txt'
 Set-Content -LiteralPath $nextExports -Value 'Windows.Win32.Storage.FileSystem.FindNextFileW'
@@ -127,7 +142,7 @@ $nextSelection = @{ Generator = $Generator; Metadata = $Metadata; Exports = $nex
 $nextOpaque = Join-Path $outputPath 'next-opaque'
 $nextRecursive = Join-Path $outputPath 'next-recursive'
 & $generatorScript @nextSelection -Output $nextOpaque
-& $generatorScript @nextSelection -Output $nextRecursive -RecursiveTypes
+& $generatorScript @nextSelection -Output $nextRecursive -TypeClosure
 if ((Get-Content -LiteralPath "$nextOpaque\win32\imports.h" -Raw) -cmatch '#include <wchar\.h>' -or
     (Get-Content -LiteralPath "$nextRecursive\win32\imports.h" -Raw) -cnotmatch '#include <wchar\.h>') {
     throw 'Expected wchar.h only when the wide structure fields are emitted.'
@@ -176,7 +191,7 @@ $packedExports = Join-Path $outputPath 'packed-exports.txt'
 $packed = Join-Path $outputPath 'packed'
 Set-Content -LiteralPath $packedExports -Value 'Fixture.PackedPointer', 'Fixture.ExitProcess'
 & $generatorScript -Generator $Generator -Metadata $fixtureMetadata -Exports $packedExports -Output $packed `
-    -C99 -RecursiveTypes -DirectCoff
+    -C99 -TypeClosure -DirectCoff
 Test-Probe 'packed' $packed 'CPPWIN32_PACKED' @('kernel32.dll!ExitProcess')
 
 function Test-Rejection([string]$Name, [string[]]$Exports, [string]$Expected, [string[]]$Extra = @(),
@@ -194,6 +209,7 @@ Test-Rejection 'duplicate-name' @('Fixture.ProcessId', 'OtherFixture.ProcessId')
 Test-Rejection 'duplicate-entry' @('Fixture.ProcessId', 'OtherFixture.GetCurrentProcessId') `
     'C99 name collision: GetCurrentProcessId'
 Test-Rejection 'duplicate-type' @('Fixture.Opaque', 'OtherFixture.OtherOpaque') 'C99 opaque type collision: Frame\b'
+Test-Rejection 'duplicate-enum-member' @('Fixture.Widths') 'C99 name collision: Zero\b' @('-type-closure')
 Test-Rejection 'type-function-collision' @('Fixture.Opaque', 'OtherFixture.Frame') 'C99 name collision: Frame\b'
 Test-Rejection 'reserved-type' @('Fixture.ReservedPointer') 'Reserved or invalid C99 identifier: struct\b'
 $scaleDelay = Join-Path $outputPath 'scale-delay.txt'
@@ -202,7 +218,7 @@ Test-Rejection 'duplicate-probe' @('Fixture.Scale', 'OtherFixture.IsScalePresent
     'C99 name collision: IsScalePresent' @('-delay', $scaleDelay)
 Test-Rejection 'by-value-struct' @('Fixture.ByValue') 'Unsupported import type: Fixture.Frame'
 Test-Rejection 'explicit-layout' @('Fixture.ExplicitPointer') 'Unsupported C99 structure layout: Fixture.Overlaid' `
-    @('-recursive-types')
+    @('-type-closure')
 Test-Rejection 'unmatched-wildcard' @('Windows.Win32.Storage.FileSystem.FindFirstFileNoSuch*') `
     'No public named P/Invoke for x64: Windows\.Win32\.Storage\.FileSystem\.FindFirstFileNoSuch\*' @() $Metadata
 
@@ -210,8 +226,8 @@ $result = & $Generator -c99 2>&1
 if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch '-c99 requires -imports') {
     throw "Expected -c99 without -imports to be rejected: $result"
 }
-$result = & $Generator -recursive-types 2>&1
-if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch '-recursive-types requires -c99 and -imports') {
-    throw "Expected -recursive-types without -c99 and -imports to be rejected: $result"
+$result = & $Generator -type-closure 2>&1
+if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch '-type-closure requires -c99 and -imports') {
+    throw "Expected -type-closure without -c99 and -imports to be rejected: $result"
 }
 Write-Output 'Verified C99 name collisions, unsupported signatures and layouts, and unmatched export selectors.'

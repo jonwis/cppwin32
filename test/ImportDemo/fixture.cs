@@ -4,13 +4,14 @@ namespace Fixture
 {
     public enum SignedWidth : short { Zero }
     public enum UnsignedWidth : uint { Zero }
+    public enum PackedKind : byte { PackedActive = 0xff }
 
     public struct Frame { public int Value; }
 
     [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public unsafe struct Packed
     {
-        public byte Kind;
+        public PackedKind Kind;
         public Frame Value;
         public Link_t* Next;
     }

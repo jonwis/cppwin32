@@ -9,7 +9,7 @@ param(
     [string]$Librarian = 'lib.exe',
     [switch]$DirectCoff,
     [switch]$C99,
-    [switch]$RecursiveTypes
+    [switch]$TypeClosure
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,8 +32,8 @@ if ($DirectCoff) {
 if ($C99) {
     $generatorArgs += '-c99'
 }
-if ($RecursiveTypes) {
-    $generatorArgs += '-recursive-types'
+if ($TypeClosure) {
+    $generatorArgs += '-type-closure'
 }
 Invoke-Tool $Generator $generatorArgs
 if (!$DirectCoff) {

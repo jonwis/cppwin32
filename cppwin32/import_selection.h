@@ -169,6 +169,7 @@ namespace cppwin32
         TypeDef opaque;
         size_t pointers{};
         bool narrow_character{};
+        TypeDef enumeration{};
 
         bool clearable() const
         {
@@ -205,7 +206,7 @@ namespace cppwin32
                 }
                 if (type.is_enum())
                 {
-                    return import_type{ type.get_enum_definition().m_underlying_type, {}, 0 };
+                    return import_type{ type.get_enum_definition().m_underlying_type, {}, 0, false, type };
                 }
                 if (get_attribute(type, import_metadata_namespace, "NativeTypedefAttribute"))
                 {
@@ -271,6 +272,7 @@ namespace cppwin32
         import_type type;
         bool read_only{};
         std::string_view name;
+        Param metadata{};
     };
 
     struct import_signature
@@ -308,7 +310,8 @@ namespace cppwin32
                         throw_invalid("Fallback cannot safely clear parameter ", std::to_string(sequence));
                     }
                 }
-                return import_parameter{ type, read_only, row != parameters.second ? row.Name() : std::string_view{} };
+                return import_parameter{ type, read_only, row != parameters.second ? row.Name() : std::string_view{},
+                    row != parameters.second ? row : Param{} };
             };
             if (sig.CallConvention() != CallingConvention::Default)
             {
@@ -585,7 +588,7 @@ namespace cppwin32
     {
         auto render_param = [&](import_parameter const& param)
         {
-            std::string result = render_type(param.type);
+            std::string result = render_type(param);
             result.append(param.type.pointers, '*');
             // Const on a metadata string typedef describes its pointee.
             if (param.read_only && param.type.pointers == 1)
