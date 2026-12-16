@@ -9,7 +9,7 @@ namespace cppwin32
         switch (type)
         {
         case ElementType::Void: return "void";
-        case ElementType::Char:
+        case ElementType::Char: return "wchar_t";
         case ElementType::U2: return "uint16_t";
         case ElementType::I1: return "int8_t";
         case ElementType::U1: return "uint8_t";
@@ -90,12 +90,14 @@ namespace cppwin32
         std::set<std::string>& names;
         std::map<std::string, structure, std::less<>> structures;
         std::vector<std::string_view> pending;
+        bool uses_wchar{};
 
         std::string base_name(import_type const& type, std::string_view owner)
         {
             if (!type.opaque)
             {
-                return std::string{ c99_import_primitive(type.element) };
+                uses_wchar |= type.element == ElementType::Char;
+                return std::string{ type.narrow_character ? "char" : c99_import_primitive(type.element) };
             }
             auto const original = type.opaque.TypeName();
             auto const start = original.find_first_not_of('_');
@@ -229,15 +231,16 @@ namespace cppwin32
             item.state = definition_state::written;
         }
 
+        void collect_definitions()
+        {
+            for (size_t i = 0; i != pending.size(); ++i)
+            {
+                read_structure(structures.find(pending[i])->second);
+            }
+        }
+
         void write(writer& projection, bool recursive)
         {
-            if (recursive)
-            {
-                for (size_t i = 0; i != pending.size(); ++i)
-                {
-                    read_structure(structures.find(pending[i])->second);
-                }
-            }
             for (auto const& [name, type] : structures)
             {
                 projection.write("typedef struct % %;\n", name, name);
@@ -258,7 +261,7 @@ namespace cppwin32
     {
         constexpr std::string_view arg_prefix = "cppwin32_arg";
         std::set<std::string> names{ selection.bootstrap.begin(), selection.bootstrap.end() };
-        c99_import_types types{ names, {}, {} };
+        c99_import_types types{ names, {}, {}, false };
         writer header, stubs;
         for (auto const& [qualified, item] : selection.declarations)
         {
@@ -336,10 +339,21 @@ extern "C" % __stdcall %(%)
             }
         }
 
+        if (recursive_types)
+        {
+            types.collect_definitions();
+        }
         writer projection;
         projection.write(import_header);
-        projection.write(R"(#include <stdint.h>
+        projection.write("#include <stdint.h>\n");
+        if (types.uses_wchar)
+        {
+            projection.write(R"(#include <wchar.h>
 
+typedef char cppwin32_wchar_abi[(sizeof(wchar_t) == sizeof(uint16_t) && (wchar_t)-1 == UINT16_MAX) ? 1 : -1];
+)");
+        }
+        projection.write(R"(
 #ifdef __cplusplus
 extern "C" {
 #else

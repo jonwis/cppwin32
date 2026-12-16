@@ -24,17 +24,19 @@ typedef char check_find_a[sizeof(WIN32_FIND_DATAA_t) == 320 &&
     offsetof(WIN32_FIND_DATAA_t, cFileName) == 44 &&
     offsetof(WIN32_FIND_DATAA_t, cAlternateFileName) == 304 &&
     sizeof(((WIN32_FIND_DATAA_t*)0)->cFileName[0]) == 1 ? 1 : -1];
+typedef int32_t (__stdcall* key_state_signature)(uint8_t*);
+typedef char check_key_state[sizeof(1 ? &GetKeyboardState : (key_state_signature)0) ? 1 : -1];
 
 void probe_entry(void)
 {
-    static const uint16_t pattern[] = { '*', 0 };
-    static const uint8_t pattern_ansi[] = { '*', 0 };
     static WIN32_FIND_DATAW_t wide;
     static WIN32_FIND_DATAA_t narrow;
-    void* wide_search = FindFirstFileW(pattern, &wide);
-    void* narrow_search = FindFirstFileA(pattern_ansi, &narrow);
+    static uint16_t character_type;
+    void* wide_search = FindFirstFileW(L"*", &wide);
+    void* narrow_search = FindFirstFileA("*", &narrow);
     if (wide_search == (void*)UINTPTR_MAX || narrow_search == (void*)UINTPTR_MAX ||
         !wide.cFileName[0] || !narrow.cFileName[0] ||
+        !GetStringTypeW(1, L"A", 1, &character_type) || !(character_type & 1u) ||
         !FindClose(wide_search) || !FindClose(narrow_search))
     {
         ExitProcess(1);
@@ -122,9 +124,9 @@ void probe_entry(void)
 #else
 
 typedef int32_t (__stdcall* close_signature)(void*);
-typedef void* (__stdcall* create_signature)(const uint16_t*, uint32_t, uint32_t, uint32_t,
+typedef void* (__stdcall* create_signature)(const wchar_t*, uint32_t, uint32_t, uint32_t,
     CREATEFILE2_EXTENDED_PARAMETERS_t*);
-typedef void* (__stdcall* create_tag_signature)(const uint16_t*, uint32_t, uint32_t, uint32_t,
+typedef void* (__stdcall* create_tag_signature)(const wchar_t*, uint32_t, uint32_t, uint32_t,
     struct CREATEFILE2_EXTENDED_PARAMETERS_t*);
 typedef char check_close[sizeof(1 ? &CloseHandle : (close_signature)0) ? 1 : -1];
 typedef char check_create[sizeof(1 ? &CreateFile2 : (create_signature)0) ? 1 : -1];
@@ -132,7 +134,6 @@ typedef char check_create_tag[sizeof(1 ? &CreateFile2 : (create_tag_signature)0)
 
 void probe_entry(void)
 {
-    static const uint16_t device[] = { 'N', 'U', 'L', 0 };
     void* file;
 #if defined(CPPWIN32_OPTIONAL)
     SetLastError(1234);
@@ -141,7 +142,7 @@ void probe_entry(void)
         ExitProcess(1);
     }
 #endif
-    file = CreateFile2(device, UINT32_C(0x80000000), 3, 3, 0);
+    file = CreateFile2(L"NUL", UINT32_C(0x80000000), 3, 3, 0);
     if (file == (void*)UINTPTR_MAX || !CloseHandle(file))
     {
         ExitProcess(2);

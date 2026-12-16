@@ -86,6 +86,9 @@ Test-Probe 'optional' $optional 'CPPWIN32_OPTIONAL' ($runtimeImports + @(
 $findExports = Join-Path $outputPath 'find-exports.txt'
 Set-Content -LiteralPath $findExports -Value 'Windows.Win32.Storage.FileSystem.FindFirstFile*',
     'Windows.Win32.Storage.FileSystem.FindFirstFileW', 'Windows.Win32.Storage.FileSystem.FindClose',
+    'Windows.Win32.Globalization.GetStringTypeW',
+    'Windows.Win32.System.Environment.GetEnvironmentVariableA',
+    'Windows.Win32.UI.Input.KeyboardAndMouse.GetKeyboardState',
     'Windows.Win32.System.Threading.ExitProcess'
 $findRecursive = Join-Path $outputPath 'find-recursive'
 $findOpaque = Join-Path $outputPath 'find-opaque'
@@ -100,13 +103,34 @@ $expectedVariants = @('FindFirstFileA', 'FindFirstFileW', 'FindFirstFileExA', 'F
     'FindFirstFileTransactedA', 'FindFirstFileTransactedW')
 if ($variants.Count -ne $expectedVariants.Count -or
     @(Compare-Object $variants $expectedVariants -CaseSensitive).Count -ne 0 -or
-    $findHeader -cnotmatch 'FindFirstFileW\(const uint16_t\* lpFileName, WIN32_FIND_DATAW_t\* lpFindFileData\);' -or
+    $findHeader -cnotmatch '#include <wchar\.h>' -or
+    $findHeader -cnotmatch 'FindFirstFileA\(const char\* lpFileName, WIN32_FIND_DATAA_t\* lpFindFileData\);' -or
+    $findHeader -cnotmatch 'FindFirstFileW\(const wchar_t\* lpFileName, WIN32_FIND_DATAW_t\* lpFindFileData\);' -or
+    $findHeader -cnotmatch 'FindFirstFileNameW\([^;]*, wchar_t\* LinkName\);' -or
+    $findHeader -cnotmatch 'GetStringTypeW\([^,]*, const wchar_t\* lpSrcStr, int32_t cchSrc, uint16_t\* lpCharType\);' -or
+    $findHeader -cnotmatch 'GetEnvironmentVariableA\(const char\* lpName, char\* lpBuffer, uint32_t nSize\);' -or
+    $findHeader -cnotmatch 'GetKeyboardState\(uint8_t\* lpKeyState\);' -or
+    $findHeader -cnotmatch 'wchar_t cFileName\[260\];\s+wchar_t cAlternateFileName\[14\];' -or
+    $findHeader -cnotmatch '(?m)^    char cFileName\[260\];\s+char cAlternateFileName\[14\];' -or
     $opaqueHeader -cnotmatch 'typedef struct WIN32_FIND_DATAW_t WIN32_FIND_DATAW_t;' -or
     $opaqueHeader -cmatch 'struct WIN32_FIND_DATAW_t\s*\{' -or $opaqueHeader -cmatch '\bFILETIME_t\b') {
-    throw 'Unexpected wildcard matches, parameter names, or default opaque declarations.'
+    throw 'Unexpected wildcard matches, text or numeric types, parameter names, or default opaque declarations.'
 }
 Test-Probe 'find-recursive' $findRecursive 'CPPWIN32_RECURSIVE' @(
-    'kernel32.dll!FindFirstFileA', 'kernel32.dll!FindFirstFileW', 'kernel32.dll!FindClose', 'kernel32.dll!ExitProcess')
+    'kernel32.dll!FindFirstFileA', 'kernel32.dll!FindFirstFileW', 'kernel32.dll!FindClose',
+    'kernel32.dll!GetStringTypeW', 'kernel32.dll!ExitProcess')
+
+$nextExports = Join-Path $outputPath 'next-exports.txt'
+Set-Content -LiteralPath $nextExports -Value 'Windows.Win32.Storage.FileSystem.FindNextFileW'
+$nextSelection = @{ Generator = $Generator; Metadata = $Metadata; Exports = $nextExports; C99 = $true; DirectCoff = $true }
+$nextOpaque = Join-Path $outputPath 'next-opaque'
+$nextRecursive = Join-Path $outputPath 'next-recursive'
+& $generatorScript @nextSelection -Output $nextOpaque
+& $generatorScript @nextSelection -Output $nextRecursive -RecursiveTypes
+if ((Get-Content -LiteralPath "$nextOpaque\win32\imports.h" -Raw) -cmatch '#include <wchar\.h>' -or
+    (Get-Content -LiteralPath "$nextRecursive\win32\imports.h" -Raw) -cnotmatch '#include <wchar\.h>') {
+    throw 'Expected wchar.h only when the wide structure fields are emitted.'
+}
 
 if (!$LlvmTools) {
     $nativeExe = Join-Path $outputPath 'native-delay.exe'
@@ -141,9 +165,10 @@ Add-Content -LiteralPath $fixtureDelay -Value 'Fixture.Yield'
 Test-Probe 'fixture' $fixture 'CPPWIN32_FIXTURE' ($runtimeImports + @('kernel32.dll!ExitProcess',
     'kernel32.dll!GetCurrentProcessId', 'api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle'))
 $fixtureHeader = Get-Content -LiteralPath "$fixture\win32\imports.h" -Raw
-if ($fixtureHeader -cnotmatch '\bintptr_t iptr, uintptr_t uptr\);' -or
+if ($fixtureHeader -cmatch '#include <wchar\.h>' -or
+    $fixtureHeader -cnotmatch '\buint16_t u16\b[^;]*\bintptr_t iptr, uintptr_t uptr\);' -or
     $fixtureHeader -cnotmatch 'Scale\(int32_t cppwin32_arg1, int32_t cppwin32_arg2, int32_t denominator\);') {
-    throw 'Expected pointer-width integers, metadata parameter names, and deterministic invalid-name fallbacks.'
+    throw 'Expected a narrow-only header with numeric uint16_t, metadata names, and deterministic name fallbacks.'
 }
 
 $packedExports = Join-Path $outputPath 'packed-exports.txt'

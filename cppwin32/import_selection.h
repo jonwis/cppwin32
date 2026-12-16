@@ -168,6 +168,7 @@ namespace cppwin32
         ElementType element{};
         TypeDef opaque;
         size_t pointers{};
+        bool narrow_character{};
 
         bool clearable() const
         {
@@ -224,7 +225,16 @@ namespace cppwin32
                     {
                         throw_invalid("Unsupported native typedef field: ", type.TypeName());
                     }
-                    return resolve_import_type(field.Type(), typedefs, structure_field);
+                    auto native = resolve_import_type(field.Type(), typedefs, structure_field);
+                    if (type.TypeNamespace() == "Windows.Win32.Foundation" && !native.opaque &&
+                        (native.element == ElementType::I1 || native.element == ElementType::U1))
+                    {
+                        // WinMD uses PSTR with a const annotation for PCSTR, and CHAR for ANSI array elements.
+                        auto const name = type.TypeName();
+                        native.narrow_character |= (name == "CHAR" && native.pointers == 0) ||
+                            (name == "PSTR" && native.pointers == 1);
+                    }
+                    return native;
                 }
                 auto const ns = type.TypeNamespace();
                 auto const name = type.TypeName();
