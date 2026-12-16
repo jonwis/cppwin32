@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Build', 'LegacyNamespace', 'ImportsMSVC', 'ImportsLLVM', 'MsbuildLinkOrder')]
+    [ValidateSet('Build', 'LegacyNamespace', 'ImportsMSVC', 'ImportsLLVM', 'MsbuildLinkOrder',
+        'C99MSVC', 'C99LLVM', 'CppTypeClosureMSVC', 'CppTypeClosureLLVM')]
     [string]$Suite,
 
     [Parameter(Mandatory)]
@@ -41,6 +42,25 @@ function Assert-GeneratedText([string]$Root, [string]$File, [string]$Pattern) {
     if ((Get-Content -LiteralPath $path -Raw) -cnotmatch $Pattern) {
         throw "$path is missing expected content: $Pattern"
     }
+}
+
+function Get-ImportMetadata([string]$PackagesRoot) {
+    $packageList = [xml](Get-Content -LiteralPath "$PSScriptRoot\ImportDemo\packages.config" -Raw)
+    $metadataPackage = $packageList.SelectSingleNode('/packages/package[@id="Microsoft.Windows.SDK.Win32Metadata"]')
+    if (!$metadataPackage) {
+        throw 'Microsoft.Windows.SDK.Win32Metadata is missing from ImportDemo\packages.config.'
+    }
+    (Get-Item -LiteralPath "$PackagesRoot\$($metadataPackage.id).$($metadataPackage.version)\Windows.Win32.winmd").FullName
+}
+
+function Get-LlvmTools([switch]$C99) {
+    $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+    $tools = @('clang-cl.exe', 'lld-link.exe')
+    if ($C99) { $tools += 'clang.exe' }
+    foreach ($tool in $tools) {
+        Get-Item -LiteralPath (Join-Path $llvm $tool) | Out-Null
+    }
+    $llvm
 }
 
 if ($Suite -eq 'Build') {
@@ -92,12 +112,7 @@ if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or $env:VSCMD_ARG_HOST_ARCH -ne 'x64' -or
 $vcTools = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64'
 
 if ($Suite -eq 'MsbuildLinkOrder') {
-    $packageList = [xml](Get-Content -LiteralPath "$PSScriptRoot\ImportDemo\packages.config" -Raw)
-    $metadataPackage = $packageList.SelectSingleNode('/packages/package[@id="Microsoft.Windows.SDK.Win32Metadata"]')
-    if (!$metadataPackage) {
-        throw 'Microsoft.Windows.SDK.Win32Metadata is missing from ImportDemo\packages.config.'
-    }
-    $metadata = (Get-Item -LiteralPath "$packagePath\$($metadataPackage.id).$($metadataPackage.version)\Windows.Win32.winmd").FullName
+    $metadata = Get-ImportMetadata $packagePath
     $probeOutput = Join-Path $outputPath 'msbuild-link-order'
     if (Test-Path -LiteralPath $probeOutput) {
         throw "MSBuild link-order probe requires fresh output: $probeOutput"
@@ -118,6 +133,35 @@ if ($Suite -eq 'MsbuildLinkOrder') {
     exit 0
 }
 
+$projectionSuites = @{
+    C99MSVC = 'Test-C99.ps1'
+    C99LLVM = 'Test-C99.ps1'
+    CppTypeClosureMSVC = 'Test-CppTypeClosure.ps1'
+    CppTypeClosureLLVM = 'Test-CppTypeClosure.ps1'
+}
+if ($projectionSuites.ContainsKey($Suite)) {
+    $probeOutput = Join-Path $outputPath $Suite
+    if (Test-Path -LiteralPath $probeOutput) {
+        throw "Projection suite requires fresh output: $probeOutput"
+    }
+    $probeDiagnostics = Join-Path $diagnostics $Suite
+    New-Item -ItemType Directory -Force -Path $probeDiagnostics | Out-Null
+    $runProbe = @{
+        Generator = $generator
+        Metadata = Get-ImportMetadata $packagePath
+        VcTools = $vcTools
+        Output = $probeOutput
+        Diagnostics = $probeDiagnostics
+    }
+    if ($Suite -like '*LLVM') {
+        $runProbe.LlvmTools = Get-LlvmTools -C99:($Suite -eq 'C99LLVM')
+    }
+    & "$PSScriptRoot\ImportDemo\$($projectionSuites[$Suite])" @runProbe 2>&1 |
+        Tee-Object -FilePath "$probeDiagnostics\suite.log"
+    # The probes assert native command failures before reporting suite success.
+    exit 0
+}
+
 $runDemo = @{
     Generator = $generator
     VcTools = $vcTools
@@ -130,10 +174,7 @@ if ($Suite -eq 'ImportsMSVC') {
     & $demo @runDemo -Output "$outputPath\imports-coff-msvc" -Diagnostics $diagnostics -DirectCoff
 }
 else {
-    $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
-    foreach ($tool in 'clang-cl.exe', 'lld-link.exe') {
-        Get-Item -LiteralPath (Join-Path $llvm $tool) | Out-Null
-    }
+    $llvm = Get-LlvmTools
     & $demo @runDemo -Output "$outputPath\imports-coff-llvm" -Diagnostics $diagnostics -DirectCoff -LlvmTools $llvm
 }
 

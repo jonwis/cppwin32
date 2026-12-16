@@ -156,6 +156,9 @@
     <ClInclude Include="code_writers.h" />
     <ClInclude Include="file_writers.h" />
     <ClInclude Include="helpers.h" />
+    <ClInclude Include="import_c99_writers.h" />
+    <ClInclude Include="import_selection.h" />
+    <ClInclude Include="import_type_closure.h" />
     <ClInclude Include="import_writers.h" />
     <ClInclude Include="resource.h" />
     <ClInclude Include="settings.h" />

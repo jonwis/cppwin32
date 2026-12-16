@@ -7,6 +7,7 @@
 #include "type_writers.h"
 #include "code_writers.h"
 #include "file_writers.h"
+#include "import_c99_writers.h"
 #include "import_writers.h"
 #include <unordered_set>
 
@@ -37,6 +38,8 @@ namespace cppwin32
         { "imports", 0, 1, "<file>", "Project named x64 imports from one metadata file" },
         { "delay", 0, 1, "<file>", "Lazily resolve a subset of the named imports" },
         { "coff", 0, 0, {}, "Emit COFF import libraries directly instead of .def files" },
+        { "c99", 0, 0, {}, "Emit a C99 header for the selected x64 imports" },
+        { "type-closure", 0, 0, {}, "Emit reachable ABI types and enum constants for selected C++ or C99 imports" },
     };
 
 
@@ -171,6 +174,10 @@ Where <spec> is one or more of:
                 throw usage_exception{};
             }
 
+            if (args.exists("type-closure") && !args.exists("imports"))
+            {
+                throw_invalid("-type-closure requires -imports");
+            }
             if (args.exists("imports"))
             {
                 if (args.value("imports").empty() || args.value("output").empty() ||
@@ -180,7 +187,17 @@ Where <spec> is one or more of:
                     throw_invalid("-imports requires one -input metadata file, an export list, and -output; -delay takes a file");
                 }
                 cache c{ args.value("input") };
-                generate_imports(c, args.value("imports"), args.value("delay"), args.value("output"), args.exists("coff"));
+                auto const selected = select_imports(c, args.value("imports"), args.value("delay"));
+                auto const output = args.value("output");
+                auto const direct_coff = args.exists("coff");
+                if (args.exists("c99"))
+                {
+                    write_c99_imports(selected, output, direct_coff, args.exists("type-closure"));
+                }
+                else
+                {
+                    write_cpp_imports(selected, output, direct_coff, args.exists("type-closure"));
+                }
                 return 0;
             }
             if (args.exists("delay"))
@@ -190,6 +207,10 @@ Where <spec> is one or more of:
             if (args.exists("coff"))
             {
                 throw_invalid("-coff requires -imports");
+            }
+            if (args.exists("c99"))
+            {
+                throw_invalid("-c99 requires -imports");
             }
 
             process_args(args);

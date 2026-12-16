@@ -15,7 +15,7 @@ This project is still in the early stages and will continue to grow and evolve. 
 
 ## Generate x64 import libraries
 
-The selected-import projection emits `win32\imports.h` and COFF libraries from one `.winmd` and a list of qualified API names. Each line in the export list names a public P/Invoke, for example `Windows.Win32.Storage.FileSystem.CreateFile2`. Blank lines and lines beginning with `#` are ignored. The DLL and exact export spelling come from the metadata.
+The selected-import projection emits `win32\imports.h` and COFF libraries from one `.winmd` and a list of qualified API names. Each line in the export list names a public P/Invoke, for example `Windows.Win32.Storage.FileSystem.CreateFile2`. A trailing `*` matches API names with that prefix in the exact namespace, for example `Windows.Win32.Storage.FileSystem.FindFirstFile*`. Matches are emitted once if selectors overlap. An unmatched selector is an error. Blank lines and lines beginning with `#` are ignored. The DLL and exact export spelling come from the metadata. The `-Delay` list uses exact names.
 
 Run `cppwin32\New-ImportLibraries.ps1` with `-Generator`, `-Metadata`, `-Exports`, and a fresh `-Output` directory. The script runs cppwin32 and uses the x64 MSVC librarian (`lib.exe` by default). Pass `-Delay` with a second file listing the selected APIs to resolve on first use. Link the generated `.lib` files and add the output directory to your include path.
 
@@ -53,6 +53,20 @@ A delay entry with only a name fails fast if called without the export. To retur
 After the convention, list the space-separated, one-based indices of any outputs to clear. Each index must designate an output-only pointer to a single scalar, enum, or pointer result. The configuration declares that single-value contract. The generator rejects const and in/out parameters, buffer annotations, and single pointers to byte, character, void, or opaque types. On fallback, null pointers are skipped and unlisted parameters are unchanged. `Is<Name>Present()` still reports whether the real export resolved.
 
 The selected projection supports Windows x64, named exports, scalar and enum ABI types, simple native typedefs, and pointers to opaque structs. It rejects unsupported or ambiguous signatures and ordinal imports. The legacy namespace headers remain a separate projection.
+
+Pass `-TypeClosure` to `New-ImportLibraries.ps1` or `-type-closure` with `cppwin32.exe -imports` to include reachable C++ struct definitions and scoped enums in their WinMD namespaces. For `Windows.Win32.Storage.FileSystem.FindFirstFile*`, use `win32::Windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW` and pass `FINDEX_INFO_LEVELS::FindExInfoBasic`, `FINDEX_SEARCH_OPS::FindExSearchNameMatch`, and `FIND_FIRST_EX_FLAGS::FIND_FIRST_EX_LARGE_FETCH` from that namespace to `FindFirstFileExW`. The closure includes nested types such as `win32::Windows::Win32::Foundation::FILETIME`. Enum underliers stay fixed, and flag enums support bitwise operators. The switch works with eager and delay-loaded imports.
+
+### Use selected imports from C99
+
+Pass `-C99` to `New-ImportLibraries.ps1` or `-c99` with `cppwin32.exe -imports`. The `win32\imports.h` header declares x64 imports with C linkage and exposes the selected names in the global namespace. The generator rejects collisions among API names, eager export names, presence probes, and opaque type names. Use a fresh output directory for each projection.
+
+The header preserves metadata parameter names when they are valid and unambiguous in C. It uses `<stdint.h>` for fixed-width scalars and enum underliers, and `intptr_t` or `uintptr_t` for pointer-sized integers. Win32 narrow text uses `char` and wide text uses `wchar_t`, so callers can pass `"..."` and `L"..."` literals directly. When the projection emits a wide type, it includes `<wchar.h>` and checks that `wchar_t` is unsigned and 16 bits, as required by the Windows x64 UTF-16 ABI. Numeric scalars and byte buffers keep their fixed-width types. Include the projection without the corresponding SDK declarations.
+
+By default, structs are opaque and enum parameters use their underlying integer types. Pass `-TypeClosure` with `-C99` (or `-type-closure` with `-c99`) to emit the reachable struct definitions, fixed-width enum typedefs, and enum member constants. The struct tag and typedef use the metadata name with leading underscores removed. For example, `Windows.Win32.Storage.FileSystem.FindFirstFile*` brings in `WIN32_FIND_DATAA`, `WIN32_FIND_DATAW`, and `FILETIME`. It also brings in `FINDEX_INFO_LEVELS` and `FINDEX_SEARCH_OPS`, so you can pass `FindExInfoBasic` and `FindExSearchNameMatch` to `FindFirstFileExW`.
+
+The type closure follows field types and explicit, ABI-compatible enum associations in metadata. Struct definitions preserve sequential field order, fixed-size arrays, and supported packing. Unsupported layouts, including explicit field offsets, fail generation. Parameters declared as `void*` stay untyped, and unassociated SDK constants stay out of the header.
+
+`-DirectCoff` and `-Delay` work with either header. Optional APIs retain `Is<Name>Present()` and their configured fallback behavior. The script compiles the private delay stubs as C++17 with the compiler's standard headers; consumer code does not need `windows.h`.
 
 ### Prefer generated libraries in MSBuild
 
@@ -93,7 +107,11 @@ Pass `-DirectCoff` to check reproducible libraries and eager PE imports from the
 
 ### Run the projection tests
 
-[Projection CI](.github/workflows/projection-ci.yml) runs the Windows x64 suites on pull requests. The legacy namespace smoke checks the bundled `test\Windows.Win32.winmd` for the expected headers, enum, and struct. The import suites build, run, and inspect the demo and fallback fixture with MSVC and LLVM. `MsbuildLinkOrder` checks generated archive precedence, SDK fallback, unset behavior, and invalid directories. Find step output in the pull request's Actions run and build logs and PE import listings in its `projection-diagnostics` artifact. The link-order probe's diagnostics are in the artifact's `msbuild-link-order` directory.
+[Projection CI](.github/workflows/projection-ci.yml) runs the Windows x64 suites on pull requests. The legacy namespace smoke checks the bundled `test\Windows.Win32.winmd` for expected headers and types. The import suites build, run, and inspect the demo and fallback fixture with MSVC and LLVM. `MsbuildLinkOrder` checks generated archive precedence, SDK fallback, unset behavior, and invalid directories.
+
+The C99 suites compile the same probe with MSVC C11 and strict Clang C99. They cover default and type-closure headers, ABI layouts, named enum constants, eager and delay-loaded calls, and unsupported input diagnostics. The C++ type-closure suites use MSVC and Clang C++17 to check namespaced layouts and enums, eager and delay-loaded calls, and that type closure leaves the generated archives unchanged.
+
+Find each suite in the pull request's Actions run. The `projection-diagnostics` artifact includes build logs and PE import listings, with separate directories for `msbuild-link-order` and each C99 and C++ type-closure suite.
 
 To run the same suites locally, use PowerShell 7, Visual Studio 2022 with the x64 C++ tools and Windows SDK, and LLVM installed under `%ProgramFiles%\LLVM`. Start with a fresh output directory and pass the directory containing the restored packages pinned in `test\ImportDemo\packages.config`:
 
@@ -104,6 +122,10 @@ $output = Join-Path $PWD 'build\projection-tests'
 .\test\Invoke-ProjectionTests.ps1 -Suite ImportsMSVC -Output $output -Packages $packages
 .\test\Invoke-ProjectionTests.ps1 -Suite ImportsLLVM -Output $output -Packages $packages
 .\test\Invoke-ProjectionTests.ps1 -Suite MsbuildLinkOrder -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite C99MSVC -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite C99LLVM -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite CppTypeClosureMSVC -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite CppTypeClosureLLVM -Output $output -Packages $packages
 ```
 
 `$packages` is the package directory; omit `-Packages` when the packages are already in `$output\packages`. The runner builds the generator with v143 at `$output\generator\cppwin32.exe` and keeps diagnostics under `$output\diagnostics`.

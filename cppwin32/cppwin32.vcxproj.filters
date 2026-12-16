@@ -30,6 +30,15 @@
     <ClInclude Include="helpers.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="import_c99_writers.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="import_selection.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="import_type_closure.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="import_writers.h">
       <Filter>Header Files</Filter>
     </ClInclude>

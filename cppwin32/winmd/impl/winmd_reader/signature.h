@@ -160,20 +160,6 @@ namespace winmd::reader
         return false;
     }
 
-    inline std::pair<uint32_t, std::vector<uint32_t>> parse_array_sizes(table_base const*, byte_view& data)
-    {
-        uint32_t const rank = uncompress_unsigned(data);
-        uint32_t const num_sizes = uncompress_unsigned(data);
-        std::vector<uint32_t> sizes;
-        sizes.reserve(num_sizes);
-        for (uint32_t i = 0; i < num_sizes; ++i)
-        {
-            auto size = uncompress_unsigned(data);
-            sizes.push_back(size);
-        }
-        return { rank, sizes };
-    }
-
     inline int parse_ptr(table_base const*, byte_view& data)
     {
         auto cursor = data;
@@ -209,7 +195,26 @@ namespace winmd::reader
         {
             if (m_is_array)
             {
-                std::tie(m_array_rank, m_array_sizes) = parse_array_sizes(table, data);
+                m_array_rank = uncompress_unsigned(data);
+                auto const num_sizes = uncompress_unsigned(data);
+                if (num_sizes > m_array_rank || num_sizes > data.size())
+                {
+                    impl::throw_invalid("Invalid array sizes");
+                }
+                m_array_sizes.reserve(num_sizes);
+                for (uint32_t i = 0; i < num_sizes; ++i)
+                {
+                    m_array_sizes.push_back(uncompress_unsigned(data));
+                }
+                auto const num_bounds = uncompress_unsigned(data);
+                if (num_bounds > m_array_rank || num_bounds > data.size())
+                {
+                    impl::throw_invalid("Invalid array lower bounds");
+                }
+                for (uint32_t i = 0; i < num_bounds; ++i)
+                {
+                    m_zero_based_array &= uncompress_unsigned(data) == 0;
+                }
             }
         }
 
@@ -243,6 +248,16 @@ namespace winmd::reader
             return m_array_sizes;
         }
 
+        bool is_zero_based_array() const noexcept
+        {
+            return m_zero_based_array;
+        }
+
+        bool has_custom_modifiers() const noexcept
+        {
+            return !m_cmod.empty();
+        }
+
         int ptr_count() const noexcept
         {
             return m_ptr_count;
@@ -264,6 +279,7 @@ namespace winmd::reader
         value_type m_type;
         uint32_t m_array_rank{};
         std::vector<uint32_t> m_array_sizes;
+        bool m_zero_based_array{ true };
     };
 
     inline bool is_by_ref(byte_view& data)
