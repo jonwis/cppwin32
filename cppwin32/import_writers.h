@@ -1,6 +1,7 @@
 #pragma once
 
 #include <charconv>
+#include "coff_import_library.h"
 
 namespace cppwin32
 {
@@ -367,7 +368,7 @@ namespace cppwin32
     }
 
     static void generate_imports(cache const& metadata, std::filesystem::path const& exports,
-        std::filesystem::path const& delay, std::filesystem::path const& output)
+        std::filesystem::path const& delay, std::filesystem::path const& output, bool direct_coff)
     {
         auto const names = read_import_list(exports);
         auto const optional = delay.empty() ? import_list{} : read_import_list(delay, true);
@@ -546,6 +547,11 @@ namespace win32::@
         std::filesystem::create_directories(output / "win32");
         for (auto const& [dll, entries] : dlls)
         {
+            if (direct_coff)
+            {
+                coff::write_library(output / (dll + ".lib"), dll, entries);
+                continue;
+            }
             writer def;
             def.write("LIBRARY %\nEXPORTS\n", dll);
             for (auto entry : entries)

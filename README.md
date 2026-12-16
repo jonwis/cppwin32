@@ -19,6 +19,8 @@ The selected-import projection emits `win32\imports.h` and COFF libraries from o
 
 Run `cppwin32\New-ImportLibraries.ps1` with `-Generator`, `-Metadata`, `-Exports`, and a fresh `-Output` directory. The script runs cppwin32 and uses the x64 MSVC librarian (`lib.exe` by default). Pass `-Delay` with a second file listing the selected APIs to resolve on first use. Link the generated `.lib` files and add the output directory to your include path.
 
+Pass `-DirectCoff` to generate the named x64 import libraries directly. The script passes `-coff` to `cppwin32.exe -imports`, which emits deterministic `<dll>.lib` files in [Microsoft COFF format](https://learn.microsoft.com/windows/win32/debug/pe-format#import-library-format) in place of `.def` files. In direct mode, `-Delay` still uses the selected compiler and librarian for `cppwin32-delay.lib`; the eager imports and the delay runtime's bootstrap imports use the direct COFF writer.
+
 ```cpp
 #include "win32/imports.h"
 
@@ -65,6 +67,24 @@ $vcTools = Split-Path (Get-Command cl.exe).Source
 Set `$cppwin32` to the built executable and run the script in an x64 Developer PowerShell with `nuget.exe` on `PATH`. The script restores the two pinned packages in `test\ImportDemo\packages.config`. `Microsoft.Windows.SDK.Win32Metadata` supplies `Windows.Win32.winmd`; `Microsoft.Windows.SDK.BuildTools` supplies `rc.exe`. The compiler, linker and librarian come from the C++ toolchain. Pass `-LlvmTools <path-to-LLVM-bin>` to compile with clang-cl and link with lld-link. The demo has an explicit entry point and uses the generated header, resource and archives without Windows SDK headers, prebuilt SDK import libraries or a CRT.
 
 Run with `-VerifyFailurePaths` in PowerShell 7 to build the fixture. The fixture checks aliases, last-error preservation, and fallbacks for unavailable exports and DLLs, including a DLL with the requested name alongside the executable.
+
+Pass `-DirectCoff` to check reproducible libraries and eager PE imports from the generated archives. With MSVC, this also checks native `/DELAYLOAD:user32.dll` and verifies that the delay helper patches the import slot. Combine `-DirectCoff` and `-VerifyFailurePaths` to also exercise an archive with a long DLL name.
+
+### Run the projection tests
+
+[Projection CI](.github/workflows/projection-ci.yml) runs the Windows x64 suites on pull requests. The legacy namespace smoke checks the bundled `test\Windows.Win32.winmd` for the expected headers, enum, and struct. The import suites build, run, and inspect the demo and fallback fixture with MSVC and LLVM. Find step output in the pull request's Actions run and the generator build log and PE import listings in its `projection-diagnostics` artifact.
+
+To run the same suites locally, use PowerShell 7, Visual Studio 2022 with the x64 C++ tools and Windows SDK, and LLVM installed under `%ProgramFiles%\LLVM`. Start with a fresh output directory and pass the directory containing the restored packages pinned in `test\ImportDemo\packages.config`:
+
+```powershell
+$output = Join-Path $PWD 'build\projection-tests'
+.\test\Invoke-ProjectionTests.ps1 -Suite Build -Output $output
+.\test\Invoke-ProjectionTests.ps1 -Suite LegacyNamespace -Output $output
+.\test\Invoke-ProjectionTests.ps1 -Suite ImportsMSVC -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite ImportsLLVM -Output $output -Packages $packages
+```
+
+`$packages` is the package directory; omit `-Packages` when the packages are already in `$output\packages`. The runner builds the generator with v143 at `$output\generator\cppwin32.exe` and keeps diagnostics under `$output\diagnostics`.
 
 ## Contributing
 

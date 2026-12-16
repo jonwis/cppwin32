@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string]$Output,
     [string]$Delay,
     [string]$Compiler = 'cl.exe',
-    [string]$Librarian = 'lib.exe'
+    [string]$Librarian = 'lib.exe',
+    [switch]$DirectCoff
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,10 +24,15 @@ $generatorArgs = @('-input', $Metadata, '-imports', $Exports, '-output', $output
 if ($Delay) {
     $generatorArgs += @('-delay', $Delay)
 }
+if ($DirectCoff) {
+    $generatorArgs += '-coff'
+}
 Invoke-Tool $Generator $generatorArgs
-foreach ($def in Get-ChildItem -LiteralPath $outputPath -Filter '*.def' -File) {
-    $library = Join-Path $outputPath "$($def.BaseName).lib"
-    Invoke-Tool $Librarian @('/nologo', '/machine:x64', "/def:$($def.FullName)", "/out:$library")
+if (!$DirectCoff) {
+    foreach ($def in Get-ChildItem -LiteralPath $outputPath -Filter '*.def' -File) {
+        $library = Join-Path $outputPath "$($def.BaseName).lib"
+        Invoke-Tool $Librarian @('/nologo', '/machine:x64', "/def:$($def.FullName)", "/out:$library")
+    }
 }
 
 $stubs = Join-Path $outputPath 'delay_stubs.cpp'

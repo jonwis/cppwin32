@@ -58,6 +58,7 @@ extern "C" void fixture_entry()
     {
         ExitProcess(9);
     }
+    WakeByAddressSingle(&value);
     ExitProcess(0);
 }
 

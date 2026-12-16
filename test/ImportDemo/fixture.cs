@@ -7,6 +7,9 @@ namespace Fixture
         [DllImport("kernel32.dll", EntryPoint = "GetCurrentProcessId", ExactSpelling = true)]
         public static extern uint ProcessId();
 
+        [DllImport("api-ms-win-core-synch-l1-2-0.dll", ExactSpelling = true)]
+        public static extern void WakeByAddressSingle(void* address);
+
         [DllImport("kernel32.dll", EntryPoint = "MulDiv", ExactSpelling = true)]
         public static extern int Scale(int value, int numerator, int denominator);
 
