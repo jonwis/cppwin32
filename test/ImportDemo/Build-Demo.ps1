@@ -6,7 +6,8 @@ param(
     [string]$LlvmTools,
     [string]$Packages,
     [switch]$VerifyFailurePaths,
-    [switch]$DirectCoff
+    [switch]$DirectCoff,
+    [string]$Diagnostics
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +20,12 @@ function Invoke-Tool([string]$Tool, [string[]]$Arguments) {
 }
 
 function Get-PeImports([string]$File) {
-    Invoke-Tool (Join-Path $VcTools 'dumpbin.exe') @('/nologo', '/imports', $File)
+    $listing = Invoke-Tool (Join-Path $VcTools 'dumpbin.exe') @('/nologo', '/imports', $File)
+    if ($Diagnostics) {
+        $name = "$(Split-Path -Leaf $outputPath)-$(Split-Path -Leaf $File)-imports.txt"
+        $listing | Set-Content -LiteralPath (Join-Path $Diagnostics $name)
+    }
+    $listing
 }
 
 $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
