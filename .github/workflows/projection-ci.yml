@@ -1,0 +1,49 @@
+name: Projection CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  projection-tests:
+    name: Windows x64 projection tests
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set projection output directory
+        run: '"PROJECTION_TEST_OUTPUT=$env:RUNNER_TEMP\cppwin32-tests" >> $env:GITHUB_ENV'
+
+      - name: Build x64 generator (v143)
+        run: .\test\Invoke-ProjectionTests.ps1 -Suite Build -Output $env:PROJECTION_TEST_OUTPUT
+
+      - name: Smoke-test legacy namespace projection
+        run: .\test\Invoke-ProjectionTests.ps1 -Suite LegacyNamespace -Output $env:PROJECTION_TEST_OUTPUT
+
+      - name: Restore pinned import demo packages
+        run: nuget.exe restore .\test\ImportDemo\packages.config -PackagesDirectory "$env:PROJECTION_TEST_OUTPUT\packages" -NonInteractive
+
+      - name: Test DEF and direct COFF imports with MSVC
+        run: .\test\Invoke-ProjectionTests.ps1 -Suite ImportsMSVC -Output $env:PROJECTION_TEST_OUTPUT
+
+      - name: Test direct COFF imports with LLVM
+        run: .\test\Invoke-ProjectionTests.ps1 -Suite ImportsLLVM -Output $env:PROJECTION_TEST_OUTPUT
+
+      - name: Test MSBuild generated import link order
+        run: .\test\Invoke-ProjectionTests.ps1 -Suite MsbuildLinkOrder -Output $env:PROJECTION_TEST_OUTPUT
+
+      - name: Upload projection diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: projection-diagnostics
+          path: ${{ env.PROJECTION_TEST_OUTPUT }}\diagnostics
