@@ -1,0 +1,147 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Generator,
+    [Parameter(Mandatory)][string]$Metadata,
+    [Parameter(Mandatory)][string]$VcTools,
+    [Parameter(Mandatory)][string]$Output,
+    [string]$LlvmTools
+)
+
+$ErrorActionPreference = 'Stop'
+$outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+$generatorScript = Join-Path $PSScriptRoot '..\..\cppwin32\New-ImportLibraries.ps1'
+$probe = Join-Path $PSScriptRoot 'imports-c99.c'
+$librarian = Join-Path $VcTools 'lib.exe'
+$compiler = Join-Path $VcTools 'cl.exe'
+$stubCompiler = $compiler
+$linker = Join-Path $VcTools 'link.exe'
+if ($LlvmTools) {
+    $compiler = Join-Path $LlvmTools 'clang.exe'
+    $stubCompiler = Join-Path $LlvmTools 'clang-cl.exe'
+    $linker = Join-Path $LlvmTools 'lld-link.exe'
+}
+
+function Invoke-Tool([string]$Tool, [string[]]$Arguments) {
+    & $Tool @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Tool exited with code $LASTEXITCODE"
+    }
+}
+
+function Get-PeImports([string]$File) {
+    Invoke-Tool (Join-Path $VcTools 'dumpbin.exe') @('/nologo', '/imports', $File)
+}
+
+function Test-Probe([string]$Name, [string]$Imports, [string]$Definition, [string[]]$ExpectedImports) {
+    $obj = Join-Path $outputPath "$Name.obj"
+    $exe = Join-Path $outputPath "$Name.exe"
+    if ($LlvmTools) {
+        $args = @('--target=x86_64-pc-windows-msvc', '-std=c99', '-pedantic-errors', '-Wall', '-Wextra',
+            '-Werror', '-Wstrict-prototypes', '-O2', '-c', '-I', $Imports, '-o', $obj, $probe)
+        if ($Definition) { $args += "-D$Definition" }
+    } else {
+        $args = @('/nologo', '/TC', '/std:c11', '/W4', '/WX', '/O2', '/Zl', '/c', "/I$Imports", "/Fo$obj", $probe)
+        if ($Definition) { $args += "/D$Definition" }
+    }
+    Invoke-Tool $compiler $args
+    $libraries = @(Get-ChildItem -LiteralPath $Imports -Filter '*.lib' -File | Select-Object -ExpandProperty FullName)
+    Invoke-Tool $linker (@('/nologo', '/machine:x64', '/nodefaultlib', '/entry:probe_entry',
+        '/subsystem:console', '/wx', "/out:$exe", $obj) + $libraries)
+    Invoke-Tool $exe @()
+
+    $actual = Get-PeImports $exe
+    $entries = @(foreach ($line in $actual) {
+        if ($line -match '^\s+(\S+\.dll)\s*$') {
+            $dll = $Matches[1]
+        } elseif ($line -match '^\s+[0-9A-Fa-f]+\s+([A-Za-z_][A-Za-z_0-9]*)\s*$') {
+            "$dll!$($Matches[1])"
+        }
+    })
+    if ($actual -match 'delay load imports' -or
+        @(Compare-Object $entries $ExpectedImports -CaseSensitive).Count -ne 0) {
+        throw "Unexpected PE imports for ${Name}:`n$($actual -join "`n")"
+    }
+    Write-Output "Built and ran $Name; PE imports: $($entries -join ', ')."
+}
+
+$eager = Join-Path $outputPath 'eager'
+$optional = Join-Path $outputPath 'optional'
+$runtimeImports = @('kernel32.dll!FreeLibrary', 'kernel32.dll!GetLastError', 'kernel32.dll!GetProcAddress',
+    'kernel32.dll!LoadLibraryExW', 'kernel32.dll!SetLastError')
+$selectedImports = @{
+    Generator = $Generator
+    Metadata = $Metadata
+    Exports = "$PSScriptRoot\exports.txt"
+    C99 = $true
+}
+& $generatorScript @selectedImports -Output $eager -DirectCoff -Librarian 'unused-librarian.exe'
+Test-Probe 'eager' $eager '' @('kernel32.dll!CloseHandle', 'kernel32.dll!CreateFile2',
+    'kernel32.dll!ExitProcess', 'user32.dll!GetDpiForSystem')
+
+& $generatorScript @selectedImports -Output $optional -Delay "$PSScriptRoot\delay.txt" `
+    -Compiler $stubCompiler -Librarian $librarian -DirectCoff
+Test-Probe 'optional' $optional 'CPPWIN32_OPTIONAL' ($runtimeImports + @(
+    'kernel32.dll!CloseHandle', 'kernel32.dll!ExitProcess'))
+
+if (!$LlvmTools) {
+    $nativeExe = Join-Path $outputPath 'native-delay.exe'
+    $nativeObj = Join-Path $outputPath 'native-delay.obj'
+    Invoke-Tool $compiler @('/nologo', '/TC', '/std:c11', '/O2', '/W4', '/WX', '/DCPPWIN32_NATIVE_DELAY',
+        "/I$eager", "/Fo$nativeObj", $probe, '/link', '/machine:x64', '/wx', '/nodefaultlib:user32.lib',
+        '/delayload:user32.dll', "/out:$nativeExe", "$eager\user32.dll.lib", 'delayimp.lib')
+    Invoke-Tool $nativeExe @()
+    $actual = (Get-PeImports $nativeExe) -join "`n"
+    if ($actual -notmatch '(?m)^\s*Section contains the following delay load imports:\s*\n\s+user32\.dll\s*$' -or
+        $actual -notmatch '(?m)^\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+GetDpiForSystem\s*$' -or
+        [regex]::Matches($actual, '(?im)^\s+user32\.dll\s*$').Count -ne 1) {
+        throw "Unexpected native delay PE imports:`n$actual"
+    }
+    Write-Output 'Verified the native delay helper patches the generated user32.dll import slot.'
+}
+
+$fixture = Join-Path $outputPath 'fixture'
+$fixtureMetadata = Join-Path $outputPath 'fixture.dll'
+$fixtureExports = Join-Path $outputPath 'fixture-exports.txt'
+$fixtureDelay = Join-Path $outputPath 'fixture-delay.txt'
+Add-Type -Path "$PSScriptRoot\fixture.cs" -OutputAssembly $fixtureMetadata -CompilerOptions '/unsafe'
+$exports = Get-Content -LiteralPath "$PSScriptRoot\fixture-exports.txt"
+$exports -replace '^Fixture\.WakeByAddressSingle$', 'Fixture.WakeAddress' |
+    Set-Content -LiteralPath $fixtureExports
+Add-Content -LiteralPath $fixtureExports -Value 'Fixture.Widths', 'Fixture.Yield'
+Get-Content -LiteralPath "$PSScriptRoot\fixture-delay.txt" | Set-Content -LiteralPath $fixtureDelay
+Add-Content -LiteralPath $fixtureDelay -Value 'Fixture.Yield'
+# Exercise the librarian path with the same C projection switch.
+& $generatorScript -Generator $Generator -Metadata $fixtureMetadata -Exports $fixtureExports `
+    -Output $fixture -Delay $fixtureDelay -Compiler $stubCompiler -Librarian $librarian -C99
+Test-Probe 'fixture' $fixture 'CPPWIN32_FIXTURE' ($runtimeImports + @('kernel32.dll!ExitProcess',
+    'kernel32.dll!GetCurrentProcessId', 'api-ms-win-core-synch-l1-2-0.dll!WakeByAddressSingle'))
+$fixtureHeader = Get-Content -LiteralPath "$fixture\win32\imports.h" -Raw
+if ($fixtureHeader -notmatch '\bintptr_t \w+, uintptr_t \w+\);') {
+    throw 'Expected pointer-width integer types in the C99 header.'
+}
+
+function Test-Rejection([string]$Name, [string[]]$Exports, [string]$Expected, [string[]]$Extra = @()) {
+    $list = Join-Path $outputPath "$Name.txt"
+    $destination = Join-Path $outputPath $Name
+    Set-Content -LiteralPath $list -Value $Exports
+    $result = & $Generator -input $fixtureMetadata -imports $list -output $destination -c99 @Extra 2>&1
+    if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch $Expected -or (Test-Path -LiteralPath $destination)) {
+        throw "Expected $Name to be rejected before creating output: $result"
+    }
+}
+
+Test-Rejection 'duplicate-name' @('Fixture.ProcessId', 'OtherFixture.ProcessId') 'C99 name collision: ProcessId'
+Test-Rejection 'duplicate-entry' @('Fixture.ProcessId', 'OtherFixture.GetCurrentProcessId') `
+    'C99 name collision: GetCurrentProcessId'
+Test-Rejection 'duplicate-tag' @('Fixture.Opaque', 'OtherFixture.OtherOpaque') 'C99 opaque tag collision'
+$scaleDelay = Join-Path $outputPath 'scale-delay.txt'
+Set-Content -LiteralPath $scaleDelay -Value 'Fixture.Scale'
+Test-Rejection 'duplicate-probe' @('Fixture.Scale', 'OtherFixture.IsScalePresent') `
+    'C99 name collision: IsScalePresent' @('-delay', $scaleDelay)
+Test-Rejection 'by-value-struct' @('Fixture.ByValue') 'Unsupported import type: Fixture.Frame'
+
+$result = & $Generator -c99 2>&1
+if ($LASTEXITCODE -eq 0 -or ($result -join "`n") -notmatch '-c99 requires -imports') {
+    throw "Expected -c99 without -imports to be rejected: $result"
+}
+Write-Output 'Verified C99 name collisions, unsupported signatures, and standalone option rejection.'

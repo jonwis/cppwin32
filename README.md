@@ -54,6 +54,14 @@ After the convention, list the space-separated, one-based indices of any outputs
 
 The selected projection supports Windows x64, named exports, scalar and enum ABI types, simple native typedefs, and pointers to opaque structs. It rejects unsupported or ambiguous signatures and ordinal imports. The legacy namespace headers remain a separate projection.
 
+### Use selected imports from C99
+
+Pass `-C99` to `New-ImportLibraries.ps1` or `-c99` with `cppwin32.exe -imports`. The `win32\imports.h` header declares x64 imports with C linkage and exposes the selected names in the global namespace. The generator rejects collisions among API names, eager export names, presence probes, and opaque tags. Use a fresh output directory for each projection.
+
+The header uses `<stdint.h>` for fixed-width scalars and enum underliers, `uint16_t` for UTF-16 code units, and `intptr_t` or `uintptr_t` for pointer-sized integers. Pass UTF-16 buffers as `uint16_t` arrays. Struct pointers use forward-declared `struct cppwin32_type_<Name>` tags with leading underscores removed from the metadata name. The header covers the ABI of the selected signatures; it does not supply SDK struct layouts, constants, or macros. Include it without the corresponding SDK declarations.
+
+`-DirectCoff` and `-Delay` work with either header. Optional APIs retain `Is<Name>Present()` and their configured fallback behavior. The script compiles the private delay stubs as C++17 with the compiler's standard headers; consumer code does not need `windows.h`.
+
 ### Prefer generated libraries in MSBuild
 
 Set `CppWin32ImportLibrariesDir` to the generated library directory and import [`cppwin32\CppWin32.ImportLibraries.targets`](cppwin32/CppWin32.ImportLibraries.targets) after `Microsoft.Cpp.targets` in your `.vcxproj`. Adjust the import path for your checkout:
@@ -90,6 +98,17 @@ Set `$cppwin32` to the built executable and run the script in an x64 Developer P
 Run with `-VerifyFailurePaths` in PowerShell 7 to build the fixture. The fixture checks aliases, last-error preservation, and fallbacks for unavailable exports and DLLs, including a DLL with the requested name alongside the executable.
 
 Pass `-DirectCoff` to check reproducible libraries and eager PE imports from the generated archives. With MSVC, this also checks native `/DELAYLOAD:user32.dll` and verifies that the delay helper patches the import slot. Combine `-DirectCoff` and `-VerifyFailurePaths` to also exercise an archive with a long DLL name.
+
+Run the C integration probe in PowerShell 7 from an x64 Developer PowerShell with a built generator and the restored `Windows.Win32.winmd`:
+
+```powershell
+.\test\ImportDemo\Test-C99.ps1 -Generator $cppwin32 -Metadata $winmd -VcTools $vcTools `
+    -Output .\build\import-c-msvc
+.\test\ImportDemo\Test-C99.ps1 -Generator $cppwin32 -Metadata $winmd -VcTools $vcTools `
+    -LlvmTools $llvm -Output .\build\import-c-clang
+```
+
+Set `$llvm` to the LLVM `bin` directory. The probe compiles as MSVC C11 or Clang C99, runs the eager and optional calls, and checks their PE imports.
 
 ## Contributing
 

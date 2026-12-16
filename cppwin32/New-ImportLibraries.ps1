@@ -7,7 +7,8 @@ param(
     [string]$Delay,
     [string]$Compiler = 'cl.exe',
     [string]$Librarian = 'lib.exe',
-    [switch]$DirectCoff
+    [switch]$DirectCoff,
+    [switch]$C99
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,6 +28,9 @@ if ($Delay) {
 if ($DirectCoff) {
     $generatorArgs += '-coff'
 }
+if ($C99) {
+    $generatorArgs += '-c99'
+}
 Invoke-Tool $Generator $generatorArgs
 if (!$DirectCoff) {
     foreach ($def in Get-ChildItem -LiteralPath $outputPath -Filter '*.def' -File) {
@@ -37,14 +41,15 @@ if (!$DirectCoff) {
 
 $stubs = Join-Path $outputPath 'delay_stubs.cpp'
 if (Test-Path -LiteralPath $stubs -PathType Leaf) {
-    $compileArgs = @('/nologo', '/c', '/std:c++17', '/O2', '/Gy', '/Zl', '/X', '/W4', '/WX',
+    $compileArgs = @('/nologo', '/c', '/std:c++17', '/O2', '/Gy', '/Zl', '/W4', '/WX',
         "/I$outputPath", "/I$PSScriptRoot")
     if ([IO.Path]::GetFileNameWithoutExtension($Compiler) -eq 'clang-cl') {
         $compileArgs += '--target=x86_64-pc-windows-msvc'
     }
     $stubObj = Join-Path $outputPath 'delay_stubs.obj'
     $runtimeObj = Join-Path $outputPath 'delay_load.obj'
-    Invoke-Tool $Compiler ($compileArgs + @("/Fo$stubObj", $stubs))
-    Invoke-Tool $Compiler ($compileArgs + @("/Fo$runtimeObj", (Join-Path $PSScriptRoot 'delay_load.cpp')))
+    $stubArgs = if ($C99) { $compileArgs } else { $compileArgs + '/X' }
+    Invoke-Tool $Compiler ($stubArgs + @("/Fo$stubObj", $stubs))
+    Invoke-Tool $Compiler ($compileArgs + @('/X', "/Fo$runtimeObj", (Join-Path $PSScriptRoot 'delay_load.cpp')))
     Invoke-Tool $Librarian @('/nologo', '/machine:x64', "/out:$outputPath\cppwin32-delay.lib", $stubObj, $runtimeObj)
 }

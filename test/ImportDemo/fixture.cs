@@ -2,6 +2,11 @@ using System.Runtime.InteropServices;
 
 namespace Fixture
 {
+    public enum SignedWidth : short { Zero }
+    public enum UnsignedWidth : uint { Zero }
+
+    public struct Frame { public int Value; }
+
     public static unsafe class Apis
     {
         [DllImport("kernel32.dll", EntryPoint = "GetCurrentProcessId", ExactSpelling = true)]
@@ -49,5 +54,41 @@ namespace Fixture
 
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern void ExitProcess(uint status);
+
+        [DllImport("api-ms-win-core-synch-l1-2-0.dll", EntryPoint = "WakeByAddressSingle", ExactSpelling = true)]
+        public static extern void WakeAddress(void* address);
+
+        [DllImport("kernel32.dll", EntryPoint = "Sleep", ExactSpelling = true)]
+        public static extern void Yield(uint milliseconds);
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        public static extern SignedWidth Widths(sbyte i8, byte u8, short i16, ushort u16, int i32,
+            UnsignedWidth u32, long i64, ulong u64, nint iptr, nuint uptr);
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        public static extern void Opaque(Frame* value);
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        public static extern void ByValue(Frame value);
+    }
+}
+
+namespace OtherFixture
+{
+    public struct _Frame { public long Value; }
+
+    public static unsafe class Apis
+    {
+        [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
+        public static extern uint ProcessId();
+
+        [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
+        public static extern uint GetCurrentProcessId();
+
+        [DllImport("kernel32.dll", EntryPoint = "GetCurrentThreadId", ExactSpelling = true)]
+        public static extern uint IsScalePresent();
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        public static extern void OtherOpaque(_Frame* value);
     }
 }

@@ -31,6 +31,41 @@ namespace cppwin32
         return import_identifier(name);
     }
 
+    static void claim_c99_name(std::set<std::string>& names, std::string_view name, std::string_view owner)
+    {
+        static std::set<std::string_view> const reserved{
+            "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break",
+            "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const",
+            "const_cast", "consteval", "constexpr", "constinit", "continue", "co_await", "co_return", "co_yield",
+            "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum", "explicit",
+            "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long",
+            "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq",
+            "private", "protected", "public", "register", "reinterpret_cast", "requires", "restrict", "return",
+            "short", "signed", "sizeof", "static", "static_assert", "static_cast", "struct", "switch",
+            "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "union",
+            "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
+            "NULL", "ptrdiff_t", "size_t", "win32_imports",
+        };
+        auto const fixed_width = name.substr(0, 3) == "int" || name.substr(0, 4) == "uint";
+        auto const limits = name.substr(0, 3) == "INT" || name.substr(0, 4) == "UINT";
+        auto const suffix = [&](std::string_view value)
+        {
+            return name.size() >= value.size() && name.substr(name.size() - value.size()) == value;
+        };
+        if (!import_identifier(name) || name.front() == '_' || name.find("__") != name.npos ||
+            name.substr(0, 9) == "cppwin32_" || name.substr(0, 9) == "CPPWIN32_" || reserved.count(name) ||
+            (fixed_width && suffix("_t")) || (limits && (suffix("_MIN") || suffix("_MAX") || suffix("_C"))) ||
+            name == "PTRDIFF_MIN" || name == "PTRDIFF_MAX" || name == "SIG_ATOMIC_MIN" || name == "SIG_ATOMIC_MAX" ||
+            name == "SIZE_MAX" || name == "WCHAR_MIN" || name == "WCHAR_MAX" || name == "WINT_MIN" || name == "WINT_MAX")
+        {
+            throw_invalid("Reserved or invalid C99 identifier: ", name, " in ", owner);
+        }
+        if (!names.emplace(name).second)
+        {
+            throw_invalid("C99 name collision: ", name, " in ", owner);
+        }
+    }
+
     enum class import_fallback
     {
         fail_fast,
@@ -160,33 +195,99 @@ namespace cppwin32
         std::string_view entry;
     };
 
-    static std::string_view import_primitive(ElementType type)
+    static std::string_view import_primitive(ElementType type, bool c99)
     {
         switch (type)
         {
         case ElementType::Void: return "void";
-        case ElementType::Char: return "wchar_t";
-        case ElementType::I1: return "signed char";
-        case ElementType::U1: return "unsigned char";
-        case ElementType::I2: return "short";
-        case ElementType::U2: return "unsigned short";
-        case ElementType::I4: return "int";
-        case ElementType::U4: return "unsigned int";
-        case ElementType::I8:
-        case ElementType::I: return "long long";
-        case ElementType::U8:
-        case ElementType::U: return "unsigned long long";
+        case ElementType::Char: return c99 ? "uint16_t" : "wchar_t";
+        case ElementType::I1: return c99 ? "int8_t" : "signed char";
+        case ElementType::U1: return c99 ? "uint8_t" : "unsigned char";
+        case ElementType::I2: return c99 ? "int16_t" : "short";
+        case ElementType::U2: return c99 ? "uint16_t" : "unsigned short";
+        case ElementType::I4: return c99 ? "int32_t" : "int";
+        case ElementType::U4: return c99 ? "uint32_t" : "unsigned int";
+        case ElementType::I8: return c99 ? "int64_t" : "long long";
+        case ElementType::U8: return c99 ? "uint64_t" : "unsigned long long";
+        case ElementType::I: return c99 ? "intptr_t" : "long long";
+        case ElementType::U: return c99 ? "uintptr_t" : "unsigned long long";
         case ElementType::R4: return "float";
         case ElementType::R8: return "double";
         default: throw_invalid("Unsupported primitive in x64 import signature");
         }
     }
 
+    static std::string_view c99_tag(std::string_view name)
+    {
+        auto const start = name.find_first_not_of('_');
+        if (start == name.npos || name.find("__", start) != name.npos)
+        {
+            throw_invalid("Unsupported C99 opaque type name: ", name);
+        }
+        name.remove_prefix(start);
+        return name;
+    }
+
+    struct import_type
+    {
+        ElementType element{};
+        TypeDef opaque;
+        size_t pointers{};
+
+        std::string render(bool c99, bool read_only) const
+        {
+            std::string result;
+            if (opaque)
+            {
+                writer w;
+                if (c99)
+                {
+                    w.write("struct cppwin32_type_%", c99_tag(opaque.TypeName()));
+                }
+                else
+                {
+                    w.write("::win32::@::%", opaque.TypeNamespace(), opaque.TypeName());
+                }
+                result = w.flush_to_string();
+            }
+            else
+            {
+                result = import_primitive(element, c99);
+            }
+            result.append(pointers, '*');
+            // Const on a metadata string typedef describes its pointee.
+            if (read_only && pointers == 1)
+            {
+                result.insert(0, "const ");
+            }
+            return result;
+        }
+
+        bool clearable() const
+        {
+            return pointers > 1 || (pointers == 1 && !opaque && element != ElementType::Void &&
+                element != ElementType::Char && element != ElementType::I1 && element != ElementType::U1);
+        }
+
+        bool is_scalar(ElementType type) const
+        {
+            return !opaque && pointers == 0 && element == type;
+        }
+    };
+
     struct import_types
     {
+        bool c99;
         std::set<std::pair<std::string_view, std::string_view>> opaque_types;
+        std::map<std::string_view, TypeDef> c99_tags;
 
-        std::string render(TypeSig const& signature, bool read_only = false)
+        import_type resolve(TypeSig const& signature)
+        {
+            std::vector<TypeDef> typedefs;
+            return resolve(signature, typedefs);
+        }
+
+        import_type resolve(TypeSig const& signature, std::vector<TypeDef>& typedefs)
         {
             if (signature.is_array() || signature.is_szarray())
             {
@@ -196,7 +297,7 @@ namespace cppwin32
             auto result = call(signature.Type(),
                 [&](ElementType element)
                 {
-                    return std::string{ import_primitive(element) };
+                    return import_type{ element, {}, 0 };
                 },
                 [&](coded_index<TypeDefOrRef> const& index)
                 {
@@ -208,7 +309,7 @@ namespace cppwin32
                     }
                     if (type.is_enum())
                     {
-                        return std::string{ import_primitive(type.get_enum_definition().m_underlying_type) };
+                        return import_type{ type.get_enum_definition().m_underlying_type, {}, 0 };
                     }
                     if (get_attribute(type, import_metadata_namespace, "NativeTypedefAttribute"))
                     {
@@ -217,7 +318,12 @@ namespace cppwin32
                         {
                             throw_invalid("Unsupported native typedef: ", type.TypeName());
                         }
-                        return render(fields.first.Signature().Type());
+                        if (std::find(typedefs.begin(), typedefs.end(), type) != typedefs.end())
+                        {
+                            throw_invalid("Cyclic native typedef: ", type.TypeName());
+                        }
+                        typedefs.push_back(type);
+                        return resolve(fields.first.Signature().Type(), typedefs);
                     }
                     auto const ns = type.TypeNamespace();
                     auto const name = type.TypeName();
@@ -226,21 +332,26 @@ namespace cppwin32
                     {
                         throw_invalid("Unsupported import type: ", ns, ".", name);
                     }
-                    opaque_types.emplace(ns, name);
-                    writer w;
-                    w.write("::win32::@::%", ns, name);
-                    return w.flush_to_string();
+                    if (c99)
+                    {
+                        auto const [tag, inserted] = c99_tags.emplace(c99_tag(name), type);
+                        if (!inserted && tag->second != type)
+                        {
+                            throw_invalid("C99 opaque tag collision: ", ns, ".", name, " and ",
+                                tag->second.TypeNamespace(), ".", tag->second.TypeName());
+                        }
+                    }
+                    else
+                    {
+                        opaque_types.emplace(ns, name);
+                    }
+                    return import_type{ {}, type, 0 };
                 },
-                [&](auto const&) -> std::string
+                [&](auto const&) -> import_type
                 {
                     throw_invalid("Unsupported generic type in x64 import signature");
                 });
-            result.append(pointers, '*');
-            // Const on a metadata string typedef describes its pointee.
-            if (read_only && result.find('*') == result.size() - 1)
-            {
-                result.insert(0, "const ");
-            }
+            result.pointers += pointers;
             return result;
         }
     };
@@ -254,6 +365,7 @@ namespace cppwin32
 
         import_signature(import_types& types, MethodDef const& method, delay_policy const& policy)
         {
+            auto const arg_prefix = types.c99 ? "cppwin32_arg" : "arg";
             auto const sig = method.Signature();
             auto const parameters = method.ParamList();
             auto render = [&](auto const& value, unsigned sequence)
@@ -270,31 +382,28 @@ namespace cppwin32
                 }
                 auto const read_only = row != parameters.second &&
                     get_attribute(row, import_metadata_namespace, "ConstAttribute");
-                auto type = types.render(value.Type(), read_only);
+                auto const type = types.resolve(value.Type());
                 if (policy.outputs.count(sequence))
                 {
                     if (row == parameters.second || !row.Flags().Out() || row.Flags().In() ||
-                        read_only || type.back() != '*' ||
+                        read_only || !type.clearable() ||
                         get_attribute(row, import_metadata_namespace, "NativeArrayInfoAttribute") ||
-                        get_attribute(row, import_metadata_namespace, "MemorySizeAttribute") ||
-                        (type[type.size() - 2] != '*' && (type == "void*" || type == "wchar_t*" ||
-                            type == "signed char*" || type == "unsigned char*" || type.front() == ':')))
+                        get_attribute(row, import_metadata_namespace, "MemorySizeAttribute"))
                     {
                         throw_invalid("Fallback cannot safely clear parameter ", std::to_string(sequence));
                     }
-                    auto const arg = "arg" + std::to_string(sequence);
+                    auto const arg = arg_prefix + std::to_string(sequence);
                     fallback_body += "        if (" + arg + ") { *" + arg + " = {}; }\n";
                 }
-                return type;
+                return std::pair{ type, type.render(types.c99, read_only) };
             };
             if (sig.CallConvention() != CallingConvention::Default)
             {
                 throw_invalid("Expected a static non-variadic import");
             }
-            if (sig.ReturnType())
-            {
-                result = render(sig.ReturnType(), 0);
-            }
+            auto const [result_type, result_name] = sig.ReturnType() ? render(sig.ReturnType(), 0) :
+                std::pair{ import_type{ ElementType::Void, {}, 0 }, std::string{ "void" } };
+            result = result_name;
             unsigned index{};
             for (auto const& param : sig.Params())
             {
@@ -303,9 +412,13 @@ namespace cppwin32
                     params += ", ";
                     args += ", ";
                 }
-                auto const name = "arg" + std::to_string(++index);
-                params += render(param, index) + " " + name;
+                auto const name = arg_prefix + std::to_string(++index);
+                params += render(param, index).second + " " + name;
                 args += name;
+            }
+            if (types.c99 && index == 0)
+            {
+                params = "void";
             }
 
             if (!policy.outputs.empty() && *policy.outputs.rbegin() > index)
@@ -318,38 +431,39 @@ namespace cppwin32
                 fallback_body = "        win32_imports::unavailable();\n";
                 return;
             case import_fallback::hresult:
-                if (result == "int")
+                if (result_type.is_scalar(ElementType::I4))
                 {
                     fallback_body += "        return win32_imports::not_implemented_hresult;\n";
                     return;
                 }
                 break;
             case import_fallback::win32_error:
-                if (result == "unsigned int")
+                if (result_type.is_scalar(ElementType::U4))
                 {
                     fallback_body += "        return win32_imports::call_not_implemented;\n";
                     return;
                 }
                 break;
             case import_fallback::win32_bool:
-                if (result == "int" || result == "unsigned char")
+                if (result_type.is_scalar(ElementType::I4) || result_type.is_scalar(ElementType::U1))
                 {
                     fallback_body += "        win32_imports::set_not_implemented_error();\n        return 0;\n";
                     return;
                 }
                 break;
             case import_fallback::win32_null:
-                if (result.back() == '*')
+                if (result_type.pointers)
                 {
                     fallback_body += "        win32_imports::set_not_implemented_error();\n        return nullptr;\n";
                     return;
                 }
                 break;
             case import_fallback::win32_invalid_handle:
-                if (result == "void*")
+                if (!result_type.opaque && result_type.element == ElementType::Void && result_type.pointers == 1)
                 {
                     fallback_body += "        win32_imports::set_not_implemented_error();\n"
-                        "        return reinterpret_cast<void*>(~0ull);\n";
+                        "        return reinterpret_cast<void*>(";
+                    fallback_body += types.c99 ? "UINTPTR_MAX);\n" : "~0ull);\n";
                     return;
                 }
                 break;
@@ -367,8 +481,49 @@ namespace cppwin32
         file.close();
     }
 
+    static void write_c99_import(writer& header, writer& stubs, selected_import const& item,
+        import_signature const& sig, bool lazy)
+    {
+        auto const name = item.method.Name();
+        if (lazy)
+        {
+            header.write("bool __stdcall Is%Present(void);\n% __stdcall %(%);\n\n",
+                name, sig.result, name, sig.params);
+            stubs.write(R"(namespace
+{
+    void* cppwin32_resolve_%() noexcept
+    {
+        static void* volatile address{};
+        return win32_imports::resolve(address, L"%", "%");
+    }
+}
+
+extern "C" bool __stdcall Is%Present(void) { return cppwin32_resolve_%() != nullptr; }
+
+extern "C" % __stdcall %(%)
+{
+    if (auto cppwin32_address = cppwin32_resolve_%())
+    {
+        return reinterpret_cast<decltype(&%)>(cppwin32_address)(%);
+    }
+%}
+
+)", name, item.dll, item.entry, name, name, sig.result, name, sig.params, name, name, sig.args, sig.fallback_body);
+        }
+        else
+        {
+            header.write("__declspec(dllimport) % __stdcall %(%);\n", sig.result, item.entry, sig.params);
+            if (name != item.entry)
+            {
+                header.write("static inline % %(%) { %%(%); }\n",
+                    sig.result, name, sig.params, sig.result == "void" ? "" : "return ", item.entry, sig.args);
+            }
+            header.write("\n");
+        }
+    }
+
     static void generate_imports(cache const& metadata, std::filesystem::path const& exports,
-        std::filesystem::path const& delay, std::filesystem::path const& output, bool direct_coff)
+        std::filesystem::path const& delay, std::filesystem::path const& output, bool direct_coff, bool c99)
     {
         auto const names = read_import_list(exports);
         auto const optional = delay.empty() ? import_list{} : read_import_list(delay, true);
@@ -440,11 +595,12 @@ namespace cppwin32
             }
         }
 
-        import_types types;
+        import_types types{ c99, {}, {} };
         writer header, stubs;
         std::map<std::string, std::set<std::string_view>> dlls;
         std::set<std::pair<std::string_view, std::string>> public_names;
         std::set<std::string_view> eager_symbols;
+        std::set<std::string> c99_names{ bootstrap.begin(), bootstrap.end() };
         for (auto entry : bootstrap)
         {
             dlls["kernel32.dll"].insert(entry);
@@ -466,7 +622,22 @@ namespace cppwin32
             auto const method_name = method.Name();
             auto const option = optional.find(name);
             auto const lazy = option != optional.end();
-            if (!public_names.emplace(ns, method_name).second ||
+            if (c99)
+            {
+                if (!lazy && (dll != "kernel32.dll" || !bootstrap.count(entry)))
+                {
+                    claim_c99_name(c99_names, entry, name);
+                }
+                if (lazy || method_name != entry)
+                {
+                    claim_c99_name(c99_names, method_name, name);
+                }
+                if (lazy)
+                {
+                    claim_c99_name(c99_names, "Is" + std::string{ method_name } + "Present", name);
+                }
+            }
+            else if (!public_names.emplace(ns, method_name).second ||
                 (lazy && !public_names.emplace(ns, "Is" + std::string{ method_name } + "Present").second))
             {
                 throw_invalid("Projected name collision: ", name);
@@ -482,7 +653,20 @@ namespace cppwin32
                     throw_invalid(name, ": ", e.what());
                 }
             }();
-            if (lazy)
+            if (!lazy)
+            {
+                if (!eager_symbols.insert(entry).second ||
+                    (bootstrap.count(entry) && dll != "kernel32.dll"))
+                {
+                    throw_invalid("Duplicate eager COFF symbol: ", entry);
+                }
+                dlls[dll].insert(entry);
+            }
+            if (c99)
+            {
+                write_c99_import(header, stubs, found->second, sig, lazy);
+            }
+            else if (lazy)
             {
                 stubs.write(R"(namespace win32::@
 {
@@ -513,12 +697,6 @@ namespace cppwin32
             }
             else
             {
-                if (!eager_symbols.insert(entry).second ||
-                    (bootstrap.count(entry) && dll != "kernel32.dll"))
-                {
-                    throw_invalid("Duplicate eager COFF symbol: ", entry);
-                }
-                dlls[dll].insert(entry);
                 header.write(R"(namespace win32::_imports
 {
     extern "C" __declspec(dllimport) % __stdcall %(%) noexcept;
@@ -568,15 +746,39 @@ namespace win32::@
 #error The cppwin32 import projection requires Windows x64.
 #endif
 
-static_assert(sizeof(void*) == 8 && sizeof(wchar_t) == 2);
+)");
+        if (c99)
+        {
+            projection.write(R"(#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#else
+#include <stdbool.h>
+#endif
 
 )");
-        for (auto const& [ns, name] : types.opaque_types)
+            for (auto const& [tag, type] : types.c99_tags)
+            {
+                projection.write("struct cppwin32_type_%;\n", tag);
+            }
+        }
+        else
         {
-            projection.write("namespace win32::@ { struct %; }\n", ns, name);
+            projection.write(R"(static_assert(sizeof(void*) == 8 && sizeof(wchar_t) == 2);
+
+)");
+            for (auto const& [ns, name] : types.opaque_types)
+            {
+                projection.write("namespace win32::@ { struct %; }\n", ns, name);
+            }
         }
         projection.write("\n");
         projection.write(header.flush_to_string());
+        if (c99)
+        {
+            projection.write("#ifdef __cplusplus\n}\n#endif\n");
+        }
         save_import_file(projection, output / "win32" / "imports.h");
         if (!optional.empty())
         {
