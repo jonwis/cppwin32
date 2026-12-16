@@ -1,0 +1,3 @@
+--with-librarypath
+RoundTripInitialize=cppwin32-roundtrip.dll
+RoundTripApply=cppwin32-roundtrip.dll

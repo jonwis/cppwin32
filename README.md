@@ -68,6 +68,13 @@ The type closure follows field types and explicit, ABI-compatible enum associati
 
 `-DirectCoff` and `-Delay` work with either header. Optional APIs retain `Is<Name>Present()` and their configured fallback behavior. The script compiles the private delay stubs as C++17 with the compiler's standard headers; consumer code does not need `windows.h`.
 
+To implement your own metadata-defined APIs, define `CPPWIN32_C99_API` as
+`__declspec(dllexport)` before including the C99 projection. It defaults to
+`__declspec(dllimport)` and applies to eager declarations. The
+[metadata round-trip sample](samples/MetadataRoundTrip/README.md) scrapes a
+hand-authored header into WinMD, projects a C++ client and direct COFF archive,
+and implements the same ABI as a C DLL.
+
 ### Prefer generated libraries in MSBuild
 
 Set `CppWin32ImportLibrariesDir` to the generated library directory and import [`cppwin32\CppWin32.ImportLibraries.targets`](cppwin32/CppWin32.ImportLibraries.targets) after `Microsoft.Cpp.targets` in your `.vcxproj`. Adjust the import path for your checkout:
@@ -126,9 +133,14 @@ $output = Join-Path $PWD 'build\projection-tests'
 .\test\Invoke-ProjectionTests.ps1 -Suite C99LLVM -Output $output -Packages $packages
 .\test\Invoke-ProjectionTests.ps1 -Suite CppTypeClosureMSVC -Output $output -Packages $packages
 .\test\Invoke-ProjectionTests.ps1 -Suite CppTypeClosureLLVM -Output $output -Packages $packages
+.\test\Invoke-ProjectionTests.ps1 -Suite MetadataRoundTrip -Output $output
 ```
 
 `$packages` is the package directory; omit `-Packages` when the packages are already in `$output\packages`. The runner builds the generator with v143 at `$output\generator\cppwin32.exe` and keeps diagnostics under `$output\diagnostics`.
+
+`MetadataRoundTrip` additionally requires x64 .NET SDK 10.0.405 and restores its
+own pinned metadata-authoring packages. It does not use `$packages`; see the
+[sample prerequisites and evidence](samples/MetadataRoundTrip/README.md).
 
 ## Contributing
 

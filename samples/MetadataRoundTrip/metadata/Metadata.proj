@@ -1,0 +1,23 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(RoundTripOutput)\restore\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.Windows.WinmdGenerator" Version="0.71.45-preview" />
+  <PropertyGroup>
+    <OutputWinmd>$(RoundTripOutput)\RoundTrip.winmd</OutputWinmd>
+    <ObjDir>$(RoundTripOutput)\metadata-obj</ObjDir>
+    <WinmdVersion>1.0.0.0</WinmdVersion>
+    <GenerateAssemblyVersionInfo>false</GenerateAssemblyVersionInfo>
+    <ScanArch>x64</ScanArch>
+    <ShowEmitWinmdOutputDetails>true</ShowEmitWinmdOutputDetails>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="NETStandard.Library.Ref" Version="[2.1.0]" />
+    <EmitterReference Include="$(NuGetPackageRoot)netstandard.library.ref\2.1.0\ref\netstandard2.1\netstandard.dll" />
+    <Partition Include="partition.cpp">
+      <TraverseFiles>$(MSBuildProjectDirectory)\RoundTrip.h</TraverseFiles>
+      <Namespace>RoundTrip</Namespace>
+    </Partition>
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.Windows.WinmdGenerator" Version="0.71.45-preview" />
+</Project>

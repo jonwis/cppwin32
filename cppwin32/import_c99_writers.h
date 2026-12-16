@@ -259,7 +259,7 @@ extern "C" % __stdcall %(%)
             }
             else
             {
-                header.write("__declspec(dllimport) % __stdcall %(%);\n", sig.result, entry, sig.params);
+                header.write("CPPWIN32_C99_API % __stdcall %(%);\n", sig.result, entry, sig.params);
                 if (name != entry)
                 {
                     header.write("static inline % %(%) { %%(%); }\n", sig.result, name, sig.params,
@@ -284,6 +284,10 @@ typedef char cppwin32_wchar_abi[(sizeof(wchar_t) == sizeof(uint16_t) && (wchar_t
 )");
         }
         projection.write(R"(
+#ifndef CPPWIN32_C99_API
+#define CPPWIN32_C99_API __declspec(dllimport)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #else

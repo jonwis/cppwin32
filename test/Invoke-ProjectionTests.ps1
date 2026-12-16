@@ -3,13 +3,14 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet('Build', 'LegacyNamespace', 'ImportsMSVC', 'ImportsLLVM', 'MsbuildLinkOrder',
-        'C99MSVC', 'C99LLVM', 'CppTypeClosureMSVC', 'CppTypeClosureLLVM')]
+        'C99MSVC', 'C99LLVM', 'CppTypeClosureMSVC', 'CppTypeClosureLLVM', 'MetadataRoundTrip')]
     [string]$Suite,
 
     [Parameter(Mandatory)]
     [string]$Output,
 
-    [string]$Packages
+    [string]$Packages,
+    [string]$DotNet = 'dotnet.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -103,13 +104,23 @@ if ($Suite -eq 'LegacyNamespace') {
 if (!$Packages) {
     $Packages = Join-Path $outputPath 'packages'
 }
-$packagePath = (Resolve-Path -LiteralPath $Packages).Path
 $vs = Get-VisualStudio
 & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
 if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64' -or $env:VSCMD_ARG_HOST_ARCH -ne 'x64' -or !$env:VCToolsInstallDir) {
     throw 'Visual Studio did not initialize the x64 host and target environment.'
 }
 $vcTools = Join-Path $env:VCToolsInstallDir 'bin\Hostx64\x64'
+
+if ($Suite -eq 'MetadataRoundTrip') {
+    $probeDiagnostics = Join-Path $diagnostics 'MetadataRoundTrip'
+    & "$repo\samples\MetadataRoundTrip\Build-Sample.ps1" -Generator $generator -VcTools $vcTools `
+        -Output "$outputPath\metadata-roundtrip" -Diagnostics $probeDiagnostics `
+        -LlvmTools (Get-LlvmTools -C99) -DotNet $DotNet 2>&1 |
+        Tee-Object -FilePath "$diagnostics\metadata-roundtrip.log"
+    exit 0
+}
+
+$packagePath = (Resolve-Path -LiteralPath $Packages).Path
 
 if ($Suite -eq 'MsbuildLinkOrder') {
     $metadata = Get-ImportMetadata $packagePath
